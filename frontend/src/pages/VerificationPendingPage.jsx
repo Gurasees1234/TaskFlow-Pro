@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
 import { BrandMark } from '../components/common/BrandMark';
@@ -10,8 +10,11 @@ import styles from './AuthPages.module.css';
 export const VerificationPendingPage = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { verifyEmail } = useAuth();
-  const [email, setEmail] = useState(searchParams.get('email') || '');
+  const [email, setEmail] = useState(
+    searchParams.get('email') || location.state?.email || ''
+  );
   const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');

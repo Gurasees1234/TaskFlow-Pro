@@ -37,6 +37,7 @@ export default function App() {
               <Route path="/invite/:token" element={<InvitePage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route path="/verify-email/pending" element={<VerificationPendingPage />} />
+              <Route path="/verification-pending" element={<VerificationPendingPage />} />
 
               <Route
                 element={

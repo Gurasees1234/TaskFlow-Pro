@@ -50,7 +50,10 @@ export const RegisterPage = () => {
       if (location.state?.from?.pathname) {
         params.set('returnTo', location.state.from.pathname);
       }
-      navigate(`/verify-email/pending?${params.toString()}`, { replace: true });
+      navigate(`/verify-email/pending?${params.toString()}`, {
+        replace: true,
+        state: { email: email.trim().toLowerCase() },
+      });
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {
