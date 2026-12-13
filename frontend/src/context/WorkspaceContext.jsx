@@ -48,6 +48,24 @@ export const WorkspaceProvider = ({ children }) => {
     return found?.role || 'developer';
   }, [currentWorkspace, currentProject, user]);
 
+  const selectProject = useCallback((projectId) => {
+    setCurrentProjectId(projectId || '');
+    if (projectId) {
+      window.localStorage.setItem(PROJECT_STORAGE_KEY, projectId);
+      let recent = [];
+      try {
+        recent = JSON.parse(window.localStorage.getItem(RECENT_PROJECTS_KEY) || '[]');
+      } catch {
+        recent = [];
+      }
+      const nextRecent = [projectId, ...recent.filter((id) => id !== projectId)].slice(0, 8);
+      window.localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(nextRecent));
+      joinProjectRoom(projectId);
+    } else {
+      window.localStorage.removeItem(PROJECT_STORAGE_KEY);
+    }
+  }, []);
+
   const refreshWorkspaces = useCallback(async () => {
     if (!isAuthenticated) {
       setWorkspaces([]);
@@ -55,6 +73,7 @@ export const WorkspaceProvider = ({ children }) => {
       setMembers([]);
       setUnreadCount(0);
       setBacklogCount(0);
+      setCurrentProjectId('');
       return [];
     }
     setLoading(true);
@@ -78,7 +97,27 @@ export const WorkspaceProvider = ({ children }) => {
     }
   }, [isAuthenticated]);
 
-  const refreshWorkspaceMeta = useCallback(async (wsId) => {
+  const refreshProjectDetails = useCallback(async (projectId) => {
+    if (!isAuthenticated || !projectId) {
+      setMembers([]);
+      setBacklogCount(0);
+      return;
+    }
+    try {
+      const [memberList, backlog] = await Promise.all([
+        projectService.getMembers(projectId),
+        backlogService.getByProject(projectId, { limit: 1 }),
+      ]);
+      setMembers(memberList);
+      setBacklogCount(backlog.total ?? (backlog.issues?.length || 0));
+      joinProjectRoom(projectId);
+    } catch {
+      setMembers([]);
+      setBacklogCount(0);
+    }
+  }, [isAuthenticated]);
+
+  const refreshWorkspaceMeta = useCallback(async (overrideProjectId) => {
     if (!isAuthenticated) return;
     try {
       const [projList, unread] = await Promise.all([
@@ -87,21 +126,29 @@ export const WorkspaceProvider = ({ children }) => {
       ]);
       setProjects(projList);
       setUnreadCount(unread);
-      if (wsId) {
-        const [memberList, backlog] = await Promise.all([
-          workspaceService.getMembers(wsId),
-          backlogService.getByWorkspace(wsId),
-        ]);
-        setMembers(memberList);
-        setBacklogCount(backlog.total ?? (backlog.issues?.length || 0));
+
+      const savedProjId = overrideProjectId || currentProjectId || window.localStorage.getItem(PROJECT_STORAGE_KEY) || '';
+      const validProject = projList.find((p) => p._id === savedProjId);
+
+      if (validProject) {
+        if (currentProjectId !== validProject._id) {
+          setCurrentProjectId(validProject._id);
+          window.localStorage.setItem(PROJECT_STORAGE_KEY, validProject._id);
+        }
+        await refreshProjectDetails(validProject._id);
       } else {
+        if (savedProjId && projList.length > 0) {
+          // Saved project no longer accessible; pick first available or clear
+          setCurrentProjectId('');
+          window.localStorage.removeItem(PROJECT_STORAGE_KEY);
+        }
         setMembers([]);
         setBacklogCount(0);
       }
     } catch {
       // ignore background refresh error
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, currentProjectId, refreshProjectDetails]);
 
   const refreshUnreadCount = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -118,10 +165,14 @@ export const WorkspaceProvider = ({ children }) => {
   }, [refreshWorkspaces]);
 
   useEffect(() => {
-  if (!isAuthenticated) return;
+    if (!isAuthenticated) return;
+    refreshWorkspaceMeta();
+  }, [isAuthenticated, refreshWorkspaceMeta]);
 
-  refreshWorkspaceMeta(currentWorkspace?._id);
-}, [currentWorkspace?._id, isAuthenticated, refreshWorkspaceMeta]);
+  useEffect(() => {
+    if (!isAuthenticated || !currentProject?._id) return;
+    refreshProjectDetails(currentProject._id);
+  }, [isAuthenticated, currentProject?._id, refreshProjectDetails]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -131,52 +182,36 @@ export const WorkspaceProvider = ({ children }) => {
     const handleNewNotif = () => {
       setUnreadCount((c) => c + 1);
     };
-    const handleWorkspaceChange = () => {
-      if (currentWorkspace?._id) refreshWorkspaceMeta(currentWorkspace._id);
+    const handleProjectChange = () => {
+      refreshWorkspaceMeta();
     };
 
     socket.on('notification:new', handleNewNotif);
-    socket.on('issue:created', handleWorkspaceChange);
-    socket.on('issue:updated', handleWorkspaceChange);
-    socket.on('issue:deleted', handleWorkspaceChange);
-    socket.on('project:created', handleWorkspaceChange);
-    socket.on('project:updated', handleWorkspaceChange);
-    socket.on('project:deleted', handleWorkspaceChange);
-    socket.on('sprint:updated', handleWorkspaceChange);
+    socket.on('issue:created', handleProjectChange);
+    socket.on('issue:updated', handleProjectChange);
+    socket.on('issue:deleted', handleProjectChange);
+    socket.on('project:created', handleProjectChange);
+    socket.on('project:updated', handleProjectChange);
+    socket.on('project:deleted', handleProjectChange);
+    socket.on('project:members_updated', handleProjectChange);
+    socket.on('sprint:updated', handleProjectChange);
 
     return () => {
       socket.off('notification:new', handleNewNotif);
-      socket.off('issue:created', handleWorkspaceChange);
-      socket.off('issue:updated', handleWorkspaceChange);
-      socket.off('issue:deleted', handleWorkspaceChange);
-      socket.off('project:created', handleWorkspaceChange);
-      socket.off('project:updated', handleWorkspaceChange);
-      socket.off('project:deleted', handleWorkspaceChange);
-      socket.off('sprint:updated', handleWorkspaceChange);
+      socket.off('issue:created', handleProjectChange);
+      socket.off('issue:updated', handleProjectChange);
+      socket.off('issue:deleted', handleProjectChange);
+      socket.off('project:created', handleProjectChange);
+      socket.off('project:updated', handleProjectChange);
+      socket.off('project:deleted', handleProjectChange);
+      socket.off('project:members_updated', handleProjectChange);
+      socket.off('sprint:updated', handleProjectChange);
     };
-  }, [isAuthenticated, currentWorkspace?._id, refreshWorkspaceMeta]);
+  }, [isAuthenticated, refreshWorkspaceMeta]);
 
   const selectWorkspace = useCallback((wsId) => {
     setCurrentWorkspaceId(wsId);
     window.localStorage.setItem(WORKSPACE_STORAGE_KEY, wsId);
-  }, []);
-
-  const selectProject = useCallback((projectId) => {
-    setCurrentProjectId(projectId || '');
-    if (projectId) {
-      window.localStorage.setItem(PROJECT_STORAGE_KEY, projectId);
-      let recent = [];
-      try {
-        recent = JSON.parse(window.localStorage.getItem(RECENT_PROJECTS_KEY) || '[]');
-      } catch {
-        recent = [];
-      }
-      const nextRecent = [projectId, ...recent.filter((id) => id !== projectId)].slice(0, 8);
-      window.localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(nextRecent));
-      joinProjectRoom(projectId);
-    } else {
-      window.localStorage.removeItem(PROJECT_STORAGE_KEY);
-    }
   }, []);
 
   const value = useMemo(
@@ -195,7 +230,7 @@ export const WorkspaceProvider = ({ children }) => {
       loading,
       selectWorkspace,
       refreshWorkspaces,
-      refreshWorkspaceMeta: () => refreshWorkspaceMeta(currentWorkspace?._id),
+      refreshWorkspaceMeta,
       refreshUnreadCount,
     }),
     [
@@ -219,4 +254,3 @@ export const WorkspaceProvider = ({ children }) => {
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };
-

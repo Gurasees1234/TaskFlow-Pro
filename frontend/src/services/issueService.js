@@ -46,4 +46,8 @@ export const issueService = {
     const { data } = await apiClient.get('/issues/search', { params });
     return data.issues || [];
   },
+  async createSubtasks(parentId, payload) {
+    const { data } = await apiClient.post(`/issues/${parentId}/subtasks`, payload);
+    return data.subtasks || [];
+  },
 };

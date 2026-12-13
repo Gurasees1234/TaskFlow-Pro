@@ -59,10 +59,10 @@ export const LastProjectsSection = ({ projects }) => {
 
       <div className={cn(styles.grid, viewMode === 'list' && styles.listMode)}>
         {displayedProjects.map((project) => {
-          const pct = typeof project.progress === 'number' ? project.progress : 50;
+          const pct = typeof project.progress === 'number' ? project.progress : 0;
           const dashOffset = circumference - (pct / 100) * circumference;
           const statusLabel = project.status || (project.active ? 'In Progress' : 'Completed');
-          const members = project.members || ['AL', 'SM'];
+          const members = project.members || [];
 
           return (
             <motion.article

@@ -10,7 +10,7 @@ import {
   useSensors,
 } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { Columns3, Plus, Search } from 'lucide-react';
+import { Columns3, GitBranch, Plus, Search } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { issueService } from '../services/issueService';
 import { sprintService } from '../services/sprintService';
@@ -29,13 +29,16 @@ const COLUMNS = [
   { id: 'todo', label: 'To Do' },
   { id: 'in_progress', label: 'In Progress' },
   { id: 'in_review', label: 'In Review' },
+  { id: 'testing', label: 'Testing' },
   { id: 'done', label: 'Done' },
+  { id: 'blocked', label: 'Blocked' },
 ];
 
-const DraggableIssueCard = ({ issue, onSelect }) => {
+const DraggableIssueCard = ({ issue, onSelect, onQuickStatus, canEdit }) => {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: issue._id,
     data: { issue },
+    disabled: !canEdit,
   });
 
   const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined;
@@ -51,23 +54,55 @@ const DraggableIssueCard = ({ issue, onSelect }) => {
     >
       <div className={boardStyles.cardTop}>
         <span className={boardStyles.issueKey}>{issue.issueKey || 'ISS'}</span>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           <Badge variant="outline" mono>{issue.type}</Badge>
           <Badge variant={issue.priority === 'critical' || issue.priority === 'high' ? 'contrast' : 'neutral'} mono>
             {issue.priority}
           </Badge>
         </div>
       </div>
+
       <div className={boardStyles.cardTitle}>{issue.title}</div>
+
+      {(issue.parentIssue?.issueKey || issue.subtaskCount > 0) && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {issue.parentIssue?.issueKey && (
+            <Badge variant="neutral" mono>↳ {issue.parentIssue.issueKey}</Badge>
+          )}
+          {issue.subtaskCount > 0 && (
+            <Badge variant="outline" mono>
+              <GitBranch size={10} style={{ marginRight: 3, verticalAlign: 'middle' }} />
+              {issue.completedSubtaskCount || 0}/{issue.subtaskCount} tokens
+            </Badge>
+          )}
+        </div>
+      )}
+
       <div className={boardStyles.cardFoot}>
-        <span>{issue.project?.name || ''}</span>
-        <span>{issue.assignee?.name || 'Unassigned'}</span>
+        <span>{issue.storyPoints ?? 1} pt · {issue.assignee?.name || 'Unassigned'}</span>
+        {canEdit && (
+          <select
+            aria-label={`Change status for ${issue.issueKey}`}
+            className={boardStyles.miniSelect}
+            value={issue.status}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onChange={(e) => {
+              e.stopPropagation();
+              onQuickStatus(issue._id, e.target.value);
+            }}
+          >
+            {COLUMNS.map((c) => (
+              <option key={c.id} value={c.id}>{c.label}</option>
+            ))}
+          </select>
+        )}
       </div>
     </div>
   );
 };
 
-const BoardColumn = ({ col, issues, onSelectIssue, onQuickAdd }) => {
+const BoardColumn = ({ col, issues, onSelectIssue, onQuickAdd, onQuickStatus, canEdit }) => {
   const { setNodeRef, isOver } = useDroppable({ id: col.id });
 
   return (
@@ -79,22 +114,33 @@ const BoardColumn = ({ col, issues, onSelectIssue, onQuickAdd }) => {
 
       <div className={boardStyles.cardsList}>
         {issues.map((iss) => (
-          <DraggableIssueCard key={iss._id} issue={iss} onSelect={onSelectIssue} />
+          <DraggableIssueCard
+            key={iss._id}
+            issue={iss}
+            onSelect={onSelectIssue}
+            onQuickStatus={onQuickStatus}
+            canEdit={canEdit}
+          />
         ))}
       </div>
 
-      <button type="button" className={boardStyles.colAddBtn} onClick={() => onQuickAdd(col.id)}>
-        <Plus size={13} /> Add issue
-      </button>
+      {canEdit && (
+        <button type="button" className={boardStyles.colAddBtn} onClick={() => onQuickAdd(col.id)}>
+          <Plus size={13} /> Add issue
+        </button>
+      )}
     </div>
   );
 };
 
 export const BoardPage = () => {
-  const { currentWorkspace, currentProject, projects, members, refreshWorkspaceMeta } = useWorkspace();
+  const { currentProject, projects, members, activeRole, refreshWorkspaceMeta } = useWorkspace();
   const { projectId: routeProjectId } = useParams();
   const { searchQuery = '' } = useOutletContext() || {};
   const [searchParams] = useSearchParams();
+
+  const resolvedProjectId = routeProjectId || searchParams.get('projectId') || currentProject?._id || projects[0]?._id || '';
+  const canEdit = ['project_lead', 'project_manager', 'developer', 'tester'].includes(activeRole);
 
   const [issues, setIssues] = useState([]);
   const [sprints, setSprints] = useState([]);
@@ -102,23 +148,32 @@ export const BoardPage = () => {
   const [error, setError] = useState('');
 
   // Filters
-  const [projectFilter, setProjectFilter] = useState(routeProjectId || searchParams.get('projectId') || currentProject?._id || '');
+  const [projectFilter, setProjectFilter] = useState(resolvedProjectId);
   const [sprintFilter, setSprintFilter] = useState('');
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
+  const [sortBy, setSortBy] = useState('createdAt');
   const [localSearch, setLocalSearch] = useState('');
 
   // Modals
   const [createStatus, setCreateStatus] = useState(null);
   const [selectedIssueId, setSelectedIssueId] = useState(null);
 
+  useEffect(() => {
+    if (resolvedProjectId && resolvedProjectId !== projectFilter) {
+      setProjectFilter(resolvedProjectId);
+      setSprintFilter('');
+      setAssigneeFilter('');
+    }
+  }, [resolvedProjectId, projectFilter]);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
   );
 
   const loadBoard = useCallback(async () => {
-    if (!projectFilter && !currentWorkspace?._id) {
+    if (!projectFilter) {
       setLoading(false);
       return;
     }
@@ -126,18 +181,12 @@ export const BoardPage = () => {
     setError('');
     try {
       const [issueRes, sprintList] = await Promise.all([
-        projectFilter
-          ? issueService.listByProject(projectFilter, {
-              sprintId: sprintFilter || undefined,
-              limit: 200,
-            })
-          : issueService.listWorkspace({
-              workspaceId: currentWorkspace._id,
-              limit: 200,
-            }),
-        projectFilter
-          ? sprintService.listByProject(projectFilter)
-          : sprintService.list({ workspaceId: currentWorkspace._id }),
+        issueService.listByProject(projectFilter, {
+          sprintId: sprintFilter || undefined,
+          sort: sortBy,
+          limit: 200,
+        }),
+        sprintService.listByProject(projectFilter),
       ]);
       setIssues(issueRes.issues || []);
       setSprints(sprintList);
@@ -146,7 +195,7 @@ export const BoardPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentWorkspace?._id, projectFilter, sprintFilter]);
+  }, [projectFilter, sprintFilter, sortBy]);
 
   useEffect(() => {
     loadBoard();
@@ -154,17 +203,37 @@ export const BoardPage = () => {
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
     const onSync = () => loadBoard();
     socket.on('issue:created', onSync);
     socket.on('issue:updated', onSync);
     socket.on('issue:deleted', onSync);
+    socket.on('sprint:updated', onSync);
     return () => {
       socket.off('issue:created', onSync);
       socket.off('issue:updated', onSync);
       socket.off('issue:deleted', onSync);
+      socket.off('sprint:updated', onSync);
     };
   }, [loadBoard]);
+
+  const updateIssueStatus = async (issueId, targetStatus) => {
+    const currentIssue = issues.find((i) => i._id === issueId);
+    if (!currentIssue || currentIssue.status === targetStatus) return;
+
+    const previousIssues = issues;
+    setIssues((prev) =>
+      prev.map((item) => (item._id === issueId ? { ...item, status: targetStatus } : item))
+    );
+
+    try {
+      await issueService.changeStatus(issueId, targetStatus);
+      refreshWorkspaceMeta(projectFilter);
+    } catch (err) {
+      setIssues(previousIssues);
+      setError(err.message);
+    }
+  };
 
   const handleDragEnd = async (event) => {
     const { active, over } = event;
@@ -172,23 +241,7 @@ export const BoardPage = () => {
     const draggedId = active.id;
     const targetStatus = over.id;
     if (!COLUMNS.some((c) => c.id === targetStatus)) return;
-
-    const currentIssue = issues.find((i) => i._id === draggedId);
-    if (!currentIssue || currentIssue.status === targetStatus) return;
-
-    const previousIssues = issues;
-    // Optimistic UI update
-    setIssues((prev) =>
-      prev.map((item) => (item._id === draggedId ? { ...item, status: targetStatus } : item))
-    );
-
-    try {
-      await issueService.changeStatus(draggedId, targetStatus);
-      refreshWorkspaceMeta();
-    } catch (err) {
-      setIssues(previousIssues);
-      setError(err.message);
-    }
+    await updateIssueStatus(draggedId, targetStatus);
   };
 
   const q = (localSearch || searchQuery).trim().toLowerCase();
@@ -209,18 +262,20 @@ export const BoardPage = () => {
   return (
     <div className={pageStyles.page}>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow={currentProject ? `${currentProject.key} · Board` : 'Kanban Board'}
         title="Kanban Board"
-        subtitle="Drag issues across workflow stages. Status updates persist immediately."
+        subtitle="Drag issues & work tokens across workflow stages. Changes persist to MongoDB immediately."
         actions={
-          <Button
-            variant="primary"
-            icon={Plus}
-            onClick={() => setCreateStatus('todo')}
-            disabled={projects.length === 0}
-          >
-            Create Issue
-          </Button>
+          canEdit && (
+            <Button
+              variant="primary"
+              icon={Plus}
+              onClick={() => setCreateStatus('todo')}
+              disabled={!projectFilter}
+            >
+              Create Issue
+            </Button>
+          )
         }
       />
 
@@ -240,21 +295,11 @@ export const BoardPage = () => {
 
             <select
               className={pageStyles.select}
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-            >
-              <option value="">All Projects</option>
-              {projects.map((p) => (
-                <option key={p._id} value={p._id}>{p.name}</option>
-              ))}
-            </select>
-
-            <select
-              className={pageStyles.select}
               value={sprintFilter}
               onChange={(e) => setSprintFilter(e.target.value)}
             >
-              <option value="">All Sprints</option>
+              <option value="">All Sprints & Backlog</option>
+              <option value="backlog">Backlog Only</option>
               {sprints.map((s) => (
                 <option key={s._id} value={s._id}>{s.name} ({s.status})</option>
               ))}
@@ -294,6 +339,17 @@ export const BoardPage = () => {
               <option value="story">Story</option>
               <option value="epic">Epic</option>
             </select>
+
+            <select
+              className={pageStyles.select}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="createdAt">Sort: Newest</option>
+              <option value="priority">Sort: Priority</option>
+              <option value="dueDate">Sort: Due Date</option>
+              <option value="order">Sort: Backlog Order</option>
+            </select>
           </div>
         </div>
       </GlassPanel>
@@ -302,11 +358,11 @@ export const BoardPage = () => {
 
       {loading ? (
         <LoadingState label="Loading Kanban board..." />
-      ) : projects.length === 0 ? (
+      ) : !projectFilter ? (
         <EmptyState
           icon={Columns3}
-          title="No projects available"
-          description="Create a project first before tracking issues on the Kanban board."
+          title="No project selected"
+          description="Select or create a project first to track issues on the Kanban board."
         />
       ) : (
         <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={handleDragEnd}>
@@ -318,6 +374,8 @@ export const BoardPage = () => {
                 issues={visibleIssues.filter((i) => i.status === col.id)}
                 onSelectIssue={(id) => setSelectedIssueId(id)}
                 onQuickAdd={(status) => setCreateStatus(status)}
+                onQuickStatus={updateIssueStatus}
+                canEdit={canEdit}
               />
             ))}
           </div>
@@ -326,14 +384,14 @@ export const BoardPage = () => {
 
       {createStatus && (
         <CreateIssueModal
-          defaultProjectId={projectFilter || projects[0]?._id}
+          defaultProjectId={projectFilter}
           defaultStatus={createStatus}
-          defaultSprintId={sprintFilter}
+          defaultSprintId={sprintFilter && sprintFilter !== 'backlog' ? sprintFilter : ''}
           sprints={sprints}
           onClose={() => setCreateStatus(null)}
           onCreated={() => {
             loadBoard();
-            refreshWorkspaceMeta();
+            refreshWorkspaceMeta(projectFilter);
           }}
         />
       )}
@@ -345,11 +403,11 @@ export const BoardPage = () => {
           onClose={() => setSelectedIssueId(null)}
           onUpdated={() => {
             loadBoard();
-            refreshWorkspaceMeta();
+            refreshWorkspaceMeta(projectFilter);
           }}
           onDeleted={() => {
             loadBoard();
-            refreshWorkspaceMeta();
+            refreshWorkspaceMeta(projectFilter);
           }}
         />
       )}

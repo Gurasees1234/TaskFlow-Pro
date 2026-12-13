@@ -49,6 +49,8 @@ export const TopNav = ({
         board: 'Kanban Board',
         backlog: 'Backlog',
         sprints: 'Sprints',
+        calendar: 'Calendar',
+        documents: 'Documents',
         team: 'Team Members',
         reports: 'Reports & Analytics',
         activity: 'Activity',

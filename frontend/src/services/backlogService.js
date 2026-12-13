@@ -6,7 +6,7 @@ export const backlogService = {
     return data;
   },
   // Legacy workspace-scoped call — safely returns empty totals when no wsId is available
-  async getByWorkspace(wsId, params = {}) {
+  async getByWorkspace(wsId, _params = {}) {
     if (!wsId) return { total: 0, issues: [] };
     // Workspace backlog is not a supported endpoint; return empty gracefully
     return { total: 0, issues: [] };

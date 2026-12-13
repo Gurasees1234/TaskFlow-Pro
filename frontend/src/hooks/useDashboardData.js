@@ -12,6 +12,8 @@ const STATUS_DISPLAY = {
   todo: 'Todo',
   in_progress: 'In Progress',
   in_review: 'In Progress',
+  testing: 'In Progress',
+  blocked: 'Todo',
   done: 'Done',
 };
 
@@ -48,15 +50,16 @@ const formatRelative = (dateStr) => {
 
 const mapActivityType = (action = '') => {
   if (action.includes('assigned')) return 'task_assigned';
-  if (action.includes('status')) return 'status_changed';
-  if (action.includes('comment')) return 'comment_added';
-  if (action.includes('sprint') || action.includes('project')) return 'sprint_updated';
+  if (action.includes('status')) return 'status_change';
+  if (action.includes('comment')) return 'comment';
+  if (action.includes('sprint')) return 'sprint';
   return 'issue_created';
 };
 
-export const useDashboardData = () => {
+export const useDashboardData = (overrideProjectId = '') => {
   const { user } = useAuth();
-  const { currentWorkspace, currentProject, activeRole, refreshWorkspaceMeta } = useWorkspace();
+  const { currentProject, projects: allProjects, activeRole, selectProject, refreshWorkspaceMeta } = useWorkspace();
+  const projectId = overrideProjectId || currentProject?._id || allProjects[0]?._id || '';
 
   const [rawProjects, setRawProjects] = useState([]);
   const [rawIssues, setRawIssues] = useState([]);
@@ -74,46 +77,26 @@ export const useDashboardData = () => {
   const [error, setError] = useState('');
 
   const loadDashboard = useCallback(async () => {
-    const projectId = currentProject?._id;
-    if (projectId) {
-      setLoading(true);
-      setError('');
-      try {
-        const [project, issueRes, sprintList, goalList, analyticsRes] = await Promise.all([
-          projectService.getById(projectId),
-          issueService.listByProject(projectId, { limit: 100 }),
-          sprintService.listByProject(projectId),
-          goalService.list({ projectId }),
-          analyticsService.getProject(projectId),
-        ]);
-        setRawProjects([project]);
-        setRawIssues(issueRes.issues || []);
-        setRawSprints(sprintList);
-        setRawGoals(goalList);
-        setAnalytics(analyticsRes);
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-    const wsId = currentWorkspace?._id;
-    if (!wsId) {
+    if (!projectId) {
+      setRawProjects(allProjects || []);
+      setRawIssues([]);
+      setRawSprints([]);
+      setRawGoals([]);
+      setAnalytics(null);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const [projList, issueRes, sprintList, goalList, analyticsRes] = await Promise.all([
-        projectService.list({ workspaceId: wsId }),
-        issueService.listWorkspace({ workspaceId: wsId, limit: 100 }),
-        sprintService.list({ workspaceId: wsId }),
-        goalService.list({ workspaceId: wsId }),
-        analyticsService.getWorkspace(wsId),
+      const [project, issueRes, sprintList, goalList, analyticsRes] = await Promise.all([
+        projectService.getById(projectId),
+        issueService.listByProject(projectId, { limit: 150 }),
+        sprintService.listByProject(projectId),
+        goalService.list({ projectId }),
+        analyticsService.getProject(projectId),
       ]);
-      setRawProjects(projList);
+      setRawProjects([project]);
       setRawIssues(issueRes.issues || []);
       setRawSprints(sprintList);
       setRawGoals(goalList);
@@ -123,7 +106,7 @@ export const useDashboardData = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentWorkspace?._id, currentProject?._id]);
+  }, [projectId, allProjects]);
 
   useEffect(() => {
     loadDashboard();
@@ -131,7 +114,7 @@ export const useDashboardData = () => {
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
     const onRefresh = () => loadDashboard();
     socket.on('issue:created', onRefresh);
     socket.on('issue:updated', onRefresh);
@@ -155,7 +138,7 @@ export const useDashboardData = () => {
     () => ({
       user: user?.name?.split(' ')[0] || 'Member',
       role: user?.title || activeRole.replace('_', ' '),
-      workspace: currentWorkspace?.name || 'TaskFlow Pro',
+      workspace: currentProject ? `${currentProject.key} — ${currentProject.name}` : 'TaskFlow Pro',
       date: new Date().toLocaleDateString('en-GB', {
         weekday: 'long',
         year: 'numeric',
@@ -163,23 +146,24 @@ export const useDashboardData = () => {
         day: 'numeric',
       }),
     }),
-    [user, activeRole, currentWorkspace?.name]
+    [user, activeRole, currentProject]
   );
 
   const projects = useMemo(
     () =>
-      rawProjects.map((p) => ({
+      (allProjects.length > 0 ? allProjects : rawProjects).map((p) => ({
         id: p._id,
         name: p.name,
-        description: p.description || 'Workspace project',
+        key: p.key,
+        description: p.description || 'Project workspace',
         active: p.status === 'active',
-        status: p.status === 'completed' ? 'Completed' : 'In Progress',
+        status: p.status === 'completed' ? 'Completed' : p.status?.replace('_', ' ') || 'Active',
         progress: p.progress ?? 0,
         team: p.team || 'Development',
         members: (p.members || []).slice(0, 4).map((m) => getInitials(m.name || 'M')),
         recentActivity: `${p.completedCount || 0}/${p.issueCount || 0} issues completed`,
       })),
-    [rawProjects]
+    [allProjects, rawProjects]
   );
 
   const issues = useMemo(
@@ -192,7 +176,7 @@ export const useDashboardData = () => {
         priority: PRIORITY_DISPLAY[i.priority] || 'Medium',
         status: STATUS_DISPLAY[i.status] || 'Todo',
         rawStatus: i.status,
-        progress: i.status === 'done' ? 100 : i.status === 'in_review' ? 80 : i.status === 'in_progress' ? 50 : 15,
+        progress: i.status === 'done' ? 100 : i.status === 'in_review' || i.status === 'testing' ? 80 : i.status === 'in_progress' ? 50 : 15,
         due: i.dueDate ? i.dueDate.slice(0, 10) : 'No due date',
         assignee: i.assignee?.name || 'Unassigned',
         team: i.project?.team || 'Development',
@@ -223,7 +207,7 @@ export const useDashboardData = () => {
     if (!active) {
       return {
         name: 'No Active Sprint',
-        goal: 'Create or start a sprint from Active Sprints to track velocity.',
+        goal: 'Create or start a sprint from Sprints to track velocity.',
         start: new Date().toISOString(),
         end: new Date(Date.now() + 14 * 86400000).toISOString(),
         completedPoints: 0,
@@ -261,51 +245,46 @@ export const useDashboardData = () => {
     const total = totalIssues + goals.length;
     const completed = completedIssues + completedGoals;
 
-    const breakdown = (analytics?.projectProgress || []).slice(0, 3).map((p) => ({
-      name: p.name,
-      pct: p.progressPct,
-      count: p.total,
-    }));
-
     return {
       completed,
       total,
-      deltaLabel: `${analytics?.activeProjects || 0} active projects in workspace`,
-      breakdown,
+      deltaLabel: `${analytics?.activeSprintsCount || 0} active sprint(s) · ${analytics?.memberCount || 1} member(s)`,
+      breakdown: [
+        { name: 'Issues Done', pct: analytics?.progressPct || 0, count: totalIssues },
+        { name: 'Goals Done', pct: goals.length ? Math.round((completedGoals / goals.length) * 100) : 0, count: goals.length },
+      ],
     };
   }, [analytics, goals]);
 
   const addProject = useCallback(
     async (proj) => {
-      if (!currentWorkspace?._id) return;
-      await projectService.create({
-        name: proj.name,
-        description: proj.description,
-        team: proj.team,
-        workspaceId: currentWorkspace._id,
-      });
-      await Promise.all([loadDashboard(), refreshWorkspaceMeta()]);
+      const res = await projectService.create(proj);
+      const created = res.project;
+      if (created?._id) {
+        selectProject(created._id);
+        await refreshWorkspaceMeta(created._id);
+      }
+      await loadDashboard();
+      return created;
     },
-    [currentWorkspace?._id, loadDashboard, refreshWorkspaceMeta]
+    [selectProject, loadDashboard, refreshWorkspaceMeta]
   );
 
   const addIssue = useCallback(
     async (issue) => {
       const priorityMap = { High: 'high', Medium: 'medium', Low: 'low' };
-      const assigneeMember = currentWorkspace?.members?.find(
-        (m) => m.user?.name?.toLowerCase().includes((issue.assignee || '').toLowerCase())
-      );
+      const pid = issue.projectId || projectId;
       await issueService.create({
         title: issue.title,
-        projectId: issue.projectId,
+        projectId: pid,
         priority: priorityMap[issue.priority] || 'medium',
-        status: 'in_progress',
+        status: 'todo',
         dueDate: issue.due,
-        assignee: assigneeMember?.user?._id || undefined,
+        assignee: issue.assigneeId || undefined,
       });
-      await Promise.all([loadDashboard(), refreshWorkspaceMeta()]);
+      await Promise.all([loadDashboard(), refreshWorkspaceMeta(pid)]);
     },
-    [currentWorkspace, loadDashboard, refreshWorkspaceMeta]
+    [projectId, loadDashboard, refreshWorkspaceMeta]
   );
 
   const toggleIssueStatus = useCallback(
@@ -319,9 +298,9 @@ export const useDashboardData = () => {
             ? 'done'
             : 'todo';
       await issueService.changeStatus(issueId, next);
-      await Promise.all([loadDashboard(), refreshWorkspaceMeta()]);
+      await Promise.all([loadDashboard(), refreshWorkspaceMeta(projectId)]);
     },
-    [rawIssues, loadDashboard, refreshWorkspaceMeta]
+    [rawIssues, projectId, loadDashboard, refreshWorkspaceMeta]
   );
 
   const togglePinIssue = useCallback((issueId) => {
@@ -335,9 +314,9 @@ export const useDashboardData = () => {
   const deleteIssue = useCallback(
     async (issueId) => {
       await issueService.remove(issueId);
-      await Promise.all([loadDashboard(), refreshWorkspaceMeta()]);
+      await Promise.all([loadDashboard(), refreshWorkspaceMeta(projectId)]);
     },
-    [loadDashboard, refreshWorkspaceMeta]
+    [projectId, loadDashboard, refreshWorkspaceMeta]
   );
 
   const toggleGoal = useCallback(
@@ -350,11 +329,11 @@ export const useDashboardData = () => {
 
   const addGoal = useCallback(
     async (title) => {
-      if (!currentWorkspace?._id) return;
-      await goalService.create({ title, workspaceId: currentWorkspace._id });
+      if (!projectId) return;
+      await goalService.create({ title, projectId });
       await loadDashboard();
     },
-    [currentWorkspace?._id, loadDashboard]
+    [projectId, loadDashboard]
   );
 
   const deleteGoal = useCallback(
@@ -366,6 +345,7 @@ export const useDashboardData = () => {
   );
 
   return {
+    projectId,
     welcome,
     projects,
     issues,

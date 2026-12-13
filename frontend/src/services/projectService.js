@@ -29,6 +29,10 @@ export const projectService = {
     const { data } = await apiClient.get(`/projects/${id}/members`);
     return data.members || [];
   },
+  async addMember(id, payload) {
+    const { data } = await apiClient.post(`/projects/${id}/members`, payload);
+    return data;
+  },
   async updateMemberRole(id, userId, role) {
     const { data } = await apiClient.patch(`/projects/${id}/members/${userId}`, { role });
     return data;

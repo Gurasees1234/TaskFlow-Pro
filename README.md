@@ -64,8 +64,13 @@ Backend (`backend/.env`):
 ```bash
 cd backend
 cp .env.example .env
-# Edit backend/.env to set your MONGO_URI and a strong JWT_SECRET
+# Set MONGO_URI, a strong JWT_SECRET, GMAIL_USER, GMAIL_APP_PASSWORD, and APP_BASE_URL.
+# APP_BASE_URL is the deployed frontend origin (for example https://app.example.com).
 ```
+
+New accounts must verify their email using the single-use 15-minute link sent by Gmail SMTP before signing in. Project invitation links are single-use and expire after seven days. Keep SMTP credentials only in the backend environment; do not expose them through Vite variables.
+
+On deployment, ensure MongoDB has built the new unique partial indexes for verification token hashes and pending project invitations. If legacy data contains duplicate pending invitations for one project/email pair, mark superseded records as `revoked` or `expired` before creating the invitation index; preserve the records rather than deleting them.
 
 Frontend (`frontend/.env`, optional — Vite proxies `/api` to `http://localhost:5000` by default):
 ```bash

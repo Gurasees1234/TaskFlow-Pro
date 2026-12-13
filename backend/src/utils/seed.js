@@ -39,14 +39,14 @@ const seed = async () => {
     Goal.deleteMany({}),
   ]);
 
+  const now = new Date();
   const [alex, sam, mia, elena] = await User.create([
-    { name: 'Alex Mercer', email: 'alex@taskflow.pro', password: 'Password123!', title: 'Principal Architect' },
-    { name: 'Sam Rivera', email: 'sam@taskflow.pro', password: 'Password123!', title: 'Engineering Manager' },
-    { name: 'Mia Chen', email: 'mia@taskflow.pro', password: 'Password123!', title: 'Senior Developer' },
-    { name: 'Elena Rostova', email: 'elena@taskflow.pro', password: 'Password123!', title: 'QA Engineer' },
+    { name: 'Alex Mercer', email: 'alex@taskflow.pro', password: 'Password123!', title: 'Principal Architect', emailVerified: true, emailVerifiedAt: now },
+    { name: 'Sam Rivera', email: 'sam@taskflow.pro', password: 'Password123!', title: 'Engineering Manager', emailVerified: true, emailVerifiedAt: now },
+    { name: 'Mia Chen', email: 'mia@taskflow.pro', password: 'Password123!', title: 'Senior Developer', emailVerified: true, emailVerifiedAt: now },
+    { name: 'Elena Rostova', email: 'elena@taskflow.pro', password: 'Password123!', title: 'QA Engineer', emailVerified: true, emailVerifiedAt: now },
   ]);
 
-  const now = new Date();
   const [coreProj, designProj] = await Project.create([
     {
       name: 'Core Platform API',

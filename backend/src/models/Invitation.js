@@ -26,6 +26,14 @@ const invitationSchema = new mongoose.Schema(
 );
 
 invitationSchema.index({ project: 1, email: 1, status: 1 });
+invitationSchema.index(
+  { project: 1, email: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'pending' },
+    name: 'one_pending_invitation_per_project_email',
+  }
+);
 invitationSchema.index({ expiresAt: 1 });
 
 export default mongoose.model('Invitation', invitationSchema);
