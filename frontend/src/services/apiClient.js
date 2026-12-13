@@ -5,11 +5,12 @@ export const PROJECT_STORAGE_KEY = 'taskflow-pro-project-id';
 export const WORKSPACE_STORAGE_KEY = 'taskflow-pro-workspace-id';
 export const RECENT_PROJECTS_KEY = 'taskflow-pro-recent-projects';
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || '/api';
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+const baseURL = configuredBaseUrl.replace(/\/+$/, '');
 
 export const apiClient = axios.create({
   baseURL,
-  timeout: 20000,
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json',
   },

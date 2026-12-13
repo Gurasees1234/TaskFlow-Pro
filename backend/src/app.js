@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import { createRateLimiter } from './middleware/rateLimiter.js';
+import { checkHealth } from './controllers/healthController.js';
 import apiRoutes from './routes/index.js';
 
 const app = express();
@@ -42,6 +43,7 @@ app.use(
   })
 );
 app.use('/api', apiLimiter, apiRoutes);
+app.get('/', checkHealth);
 
 app.use(notFound);
 app.use(errorHandler);

@@ -5,11 +5,17 @@ let socket = null;
 let currentProjectId = null;
 
 const resolveSocketUrl = () => {
+  const socketUrl = import.meta.env.VITE_SOCKET_URL;
+  if (socketUrl) {
+    return socketUrl.replace(/\/+$/, '');
+  }
+
   const apiUrl = import.meta.env.VITE_API_BASE_URL;
   if (apiUrl && apiUrl.startsWith('http')) {
     return apiUrl.replace(/\/api\/?$/, '');
   }
-  return import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+
+  return 'http://localhost:5000';
 };
 
 export const connectSocket = () => {

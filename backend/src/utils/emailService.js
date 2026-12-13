@@ -14,6 +14,9 @@ const createGmailTransporter = () => {
   }
   return nodemailer.createTransport({
     service: 'gmail',
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
     auth: {
       user: env.gmailUser.trim(),
       pass: env.gmailAppPassword.trim(),
