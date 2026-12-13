@@ -16,5 +16,8 @@ export const env = Object.freeze({
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   gmailUser: process.env.GMAIL_USER || '',
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || '',
-  appBaseUrl: process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173',
+  appBaseUrl:
+    process.env.APP_BASE_URL ||
+    process.env.CLIENT_URL ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'),
 });

@@ -4,13 +4,13 @@ import { ApiError } from '../utils/ApiError.js';
 import Invitation from '../models/Invitation.js';
 import ProjectMember, { PROJECT_ROLES } from '../models/ProjectMember.js';
 import User from '../models/User.js';
-import { env } from '../config/env.js';
 import {
   ROLE_LABELS,
   requireProjectMember,
   withOptionalTransaction,
 } from '../utils/projectAuth.js';
 import {
+  buildAppUrl,
   isGmailConfigured,
   sendInvitationEmail,
   verifyEmailConfiguration,
@@ -43,22 +43,26 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
   const inviter = await User.findById(req.user.id).select('name email');
   const rawInvites = Array.isArray(req.body.invites)
     ? req.body.invites
-    : [{ email: req.body.email, role: req.body.role }];
+    : Array.isArray(req.body.invitations)
+      ? req.body.invitations
+      : [{ email: req.body.email, role: req.body.role }];
 
   const message = String(req.body.message || '').trim();
   const cleanedInvites = rawInvites
     .map((item) => ({
       email: String(item?.email || '').trim().toLowerCase(),
-      role: PROJECT_ROLES.includes(item?.role) ? item.role : 'developer',
-    }))
-    .filter((item) => item.email);
+      role: item?.role === undefined ? 'developer' : String(item.role),
+    }));
 
-  if (cleanedInvites.length === 0) {
+  if (!cleanedInvites.length) {
     throw new ApiError(400, 'At least one valid email address is required');
   }
+  if (cleanedInvites.length > 50) throw new ApiError(400, 'No more than 50 invitations can be sent at once');
+  if (message.length > 500) throw new ApiError(400, 'Invitation message must not exceed 500 characters');
 
   const sent = [];
   const failed = [];
+  let deliveryFailure = false;
 
   for (const item of cleanedInvites) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email)) {
@@ -66,8 +70,28 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
       continue;
     }
 
+    if (!PROJECT_ROLES.includes(item.role)) {
+      failed.push({ email: item.email, reason: 'Invalid project role' });
+      continue;
+    }
+
     if (item.role === 'project_lead' && actorRole !== 'project_lead') {
       failed.push({ email: item.email, reason: 'Only Project Lead can invite another Project Lead' });
+      continue;
+    }
+
+    await Invitation.updateMany(
+      { project: project._id, email: item.email, status: 'pending', expiresAt: { $lte: new Date() } },
+      { $set: { status: 'expired' } }
+    );
+    const activeInvitation = await Invitation.exists({
+      project: project._id,
+      email: item.email,
+      status: 'pending',
+      expiresAt: { $gt: new Date() },
+    });
+    if (activeInvitation) {
+      failed.push({ email: item.email, reason: 'An active invitation already exists for this project' });
       continue;
     }
 
@@ -83,16 +107,10 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
       }
     }
 
-    // Revoke any earlier pending invitation to the same email for this project
-    await Invitation.updateMany(
-      { project: project._id, email: item.email, status: 'pending' },
-      { $set: { status: 'revoked' } }
-    );
-
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashToken(rawToken);
-    const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
-    const inviteUrl = `${env.appBaseUrl.replace(/\/$/, '')}/invite/${rawToken}`;
+    const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+    const inviteUrl = buildAppUrl(`/invite/${rawToken}`);
 
     const invitation = await Invitation.create({
       project: project._id,
@@ -117,41 +135,46 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
         inviteUrl,
         expiresAt,
       });
-
-      await logActivity({
-        actor: req.user.id,
-        project: project._id,
-        action: 'member.invited',
-        entity: 'Invitation',
-        entityId: invitation._id,
-        entityTitle: item.email,
-        meta: { role: item.role },
-      });
-
-      if (existingUser) {
-        await createNotification({
-          recipient: existingUser._id,
-          actor: req.user.id,
-          project: project._id,
-          type: 'invitation_received',
-          message: `invited you to join "${project.name}" (${project.key}) as ${ROLE_LABELS[item.role] || item.role}`,
-          entity: 'Project',
-          entityId: project._id,
-          entityTitle: project.name,
-        });
-      }
-
-      const safeInvite = invitation.toObject();
-      delete safeInvite.tokenHash;
-      sent.push(safeInvite);
     } catch (err) {
       await invitation.deleteOne();
-      failed.push({ email: item.email, reason: err.message });
+      deliveryFailure = true;
+      failed.push({ email: item.email, reason: err.message || 'Email delivery failed' });
+      continue;
     }
+
+    await logActivity({
+      actor: req.user.id,
+      project: project._id,
+      action: 'member.invited',
+      entity: 'Invitation',
+      entityId: invitation._id,
+      entityTitle: item.email,
+      meta: { role: item.role },
+    });
+
+    if (existingUser) {
+      await createNotification({
+        recipient: existingUser._id,
+        actor: req.user.id,
+        project: project._id,
+        type: 'invitation_received',
+        message: `invited you to join "${project.name}" (${project.key}) as ${ROLE_LABELS[item.role] || item.role}`,
+        entity: 'Project',
+        entityId: project._id,
+        entityTitle: project.name,
+      });
+    }
+
+    const safeInvite = invitation.toObject();
+    delete safeInvite.tokenHash;
+    sent.push(safeInvite);
   }
 
   if (sent.length === 0 && failed.length > 0) {
-    throw new ApiError(400, failed.map((f) => `${f.email}: ${f.reason}`).join('; '));
+    throw new ApiError(
+      deliveryFailure ? 502 : 400,
+      failed.map((f) => `${f.email || 'Recipient'}: ${f.reason}`).join('; ')
+    );
   }
 
   emitToProject(project._id, 'project:members_updated', { projectId: project._id });
@@ -178,7 +201,7 @@ export const listProjectInvitations = asyncHandler(async (req, res) => {
 
 export const resendInvitation = asyncHandler(async (req, res) => {
   const { projectId, invitationId } = req.params;
-  const { project } = await requireProjectMember(projectId, req.user.id, [
+  const { project, role: actorRole } = await requireProjectMember(projectId, req.user.id, [
     'project_lead',
     'project_manager',
   ]);
@@ -198,11 +221,14 @@ export const resendInvitation = asyncHandler(async (req, res) => {
   if (invitation.status === 'revoked') {
     throw new ApiError(400, 'This invitation was revoked. Send a new invitation instead.');
   }
+  if (invitation.role === 'project_lead' && actorRole !== 'project_lead') {
+    throw new ApiError(403, 'Only Project Lead can resend a Project Lead invitation');
+  }
 
   const inviter = await User.findById(req.user.id).select('name email');
   const rawToken = crypto.randomBytes(32).toString('hex');
   invitation.tokenHash = hashToken(rawToken);
-  invitation.expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+  invitation.expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
   invitation.status = 'pending';
 
   await sendInvitationEmail({
@@ -213,7 +239,7 @@ export const resendInvitation = asyncHandler(async (req, res) => {
     inviterEmail: inviter?.email || '',
     roleLabel: ROLE_LABELS[invitation.role] || invitation.role,
     message: invitation.message,
-    inviteUrl: `${env.appBaseUrl.replace(/\/$/, '')}/invite/${rawToken}`,
+    inviteUrl: buildAppUrl(`/invite/${rawToken}`),
     expiresAt: invitation.expiresAt,
   });
 
@@ -237,8 +263,13 @@ export const revokeInvitation = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'Cannot revoke an already accepted invitation');
   }
 
-  invitation.status = 'revoked';
-  await invitation.save();
+  const revoked = await Invitation.updateOne(
+    { _id: invitation._id, status: { $in: ['pending', 'expired'] } },
+    { $set: { status: 'revoked' } }
+  );
+  if (revoked.modifiedCount !== 1) {
+    throw new ApiError(409, 'This invitation is no longer available to revoke');
+  }
 
   await logActivity({
     actor: req.user.id,
@@ -253,8 +284,10 @@ export const revokeInvitation = asyncHandler(async (req, res) => {
 });
 
 export const verifyInvitationToken = asyncHandler(async (req, res) => {
-  const rawToken = req.params.token;
-  if (!rawToken) throw new ApiError(400, 'Invitation token is required');
+  const rawToken = req.body?.token;
+  if (!/^[a-f0-9]{64}$/i.test(rawToken || '')) {
+    throw new ApiError(400, 'Invitation token is invalid');
+  }
 
   const invitation = await Invitation.findOne({ tokenHash: hashToken(rawToken) })
     .populate('project', 'name key description type status')
@@ -287,10 +320,13 @@ export const verifyInvitationToken = asyncHandler(async (req, res) => {
 });
 
 export const acceptInvitation = asyncHandler(async (req, res) => {
-  const rawToken = req.body?.token || req.params?.token;
-  if (!rawToken) throw new ApiError(400, 'Invitation token is required');
+  const rawToken = req.body?.token;
+  if (!/^[a-f0-9]{64}$/i.test(rawToken || '')) {
+    throw new ApiError(400, 'Invitation token is invalid');
+  }
 
-  const invitation = await Invitation.findOne({ tokenHash: hashToken(rawToken) }).populate(
+  const tokenHash = hashToken(rawToken);
+  const invitation = await Invitation.findOne({ tokenHash }).populate(
     'project',
     'name key lead'
   );
@@ -313,8 +349,16 @@ export const acceptInvitation = asyncHandler(async (req, res) => {
     throw new ApiError(409, 'This invitation has already been accepted');
   }
 
-  const currentUser = await User.findById(req.user.id).select('name email');
+  const currentUser = await User.findById(req.user.id).select('name email emailVerified');
   if (!currentUser) throw new ApiError(404, 'User not found');
+  if (currentUser.emailVerified === false) {
+    throw new ApiError(
+      403,
+      'Verify your email address before accepting an invitation.',
+      null,
+      'EMAIL_NOT_VERIFIED'
+    );
+  }
 
   if (currentUser.email.toLowerCase() !== invitation.email.toLowerCase()) {
     throw new ApiError(
@@ -328,34 +372,72 @@ export const acceptInvitation = asyncHandler(async (req, res) => {
     user: currentUser._id,
   });
   if (alreadyMember) {
-    invitation.status = 'accepted';
-    invitation.acceptedBy = currentUser._id;
-    invitation.acceptedAt = new Date();
-    await invitation.save();
     throw new ApiError(409, 'You are already a member of this project');
   }
 
-  const membership = await withOptionalTransaction(async (session) => {
-    const opts = session ? { session } : {};
-    const [createdMember] = await ProjectMember.create(
-      [
+  const acceptedAt = new Date();
+  let membership;
+  let transactionSessionUsed = false;
+  try {
+    membership = await withOptionalTransaction(async (session) => {
+      transactionSessionUsed = Boolean(session);
+      const opts = session ? { session } : {};
+      const claimed = await Invitation.updateOne(
         {
-          project: invitation.project._id,
-          user: currentUser._id,
-          role: invitation.role,
-          invitedBy: invitation.inviter,
+          _id: invitation._id,
+          tokenHash,
+          status: 'pending',
+          expiresAt: { $gt: acceptedAt },
         },
-      ],
-      opts
-    );
+        {
+          $set: {
+            status: 'accepted',
+            acceptedBy: currentUser._id,
+            acceptedAt,
+          },
+        },
+        opts
+      );
+      if (claimed.modifiedCount !== 1) {
+        throw new ApiError(409, 'This invitation is no longer available');
+      }
 
-    invitation.status = 'accepted';
-    invitation.acceptedBy = currentUser._id;
-    invitation.acceptedAt = new Date();
-    await invitation.save(opts);
-
-    return createdMember;
-  });
+      const [createdMember] = await ProjectMember.create(
+        [
+          {
+            project: invitation.project._id,
+            user: currentUser._id,
+            role: invitation.role,
+            invitedBy: invitation.inviter,
+          },
+        ],
+        opts
+      );
+      return createdMember;
+    });
+  } catch (error) {
+    if (!transactionSessionUsed) {
+      const membershipExists = await ProjectMember.exists({
+        project: invitation.project._id,
+        user: currentUser._id,
+      });
+      if (!membershipExists) {
+        await Invitation.updateOne(
+          {
+            _id: invitation._id,
+            status: 'accepted',
+            acceptedBy: currentUser._id,
+            acceptedAt,
+          },
+          {
+            $set: { status: 'pending' },
+            $unset: { acceptedBy: 1, acceptedAt: 1 },
+          }
+        );
+      }
+    }
+    throw error;
+  }
 
   await logActivity({
     actor: currentUser._id,
@@ -412,67 +494,121 @@ export const listMyPendingInvitations = asyncHandler(async (req, res) => {
 });
 
 export const acceptInvitationById = asyncHandler(async (req, res) => {
-  const invitation = await Invitation.findById(req.params.invitationId).populate(
+  const { invitationId } = req.params;
+  const invitation = await Invitation.findById(invitationId).populate(
     'project',
     'name key lead'
   );
-  if (!invitation) throw new ApiError(404, 'Invitation not found');
+  if (!invitation) {
+    throw new ApiError(404, 'Invitation not found');
+  }
 
   if (invitation.status === 'pending' && invitation.expiresAt <= new Date()) {
     invitation.status = 'expired';
     await invitation.save();
   }
-  if (invitation.status !== 'pending') {
-    throw new ApiError(400, `Cannot accept invitation in status "${invitation.status}"`);
+
+  if (invitation.status === 'expired') {
+    throw new ApiError(410, 'This invitation has expired');
+  }
+  if (invitation.status === 'revoked') {
+    throw new ApiError(403, 'This invitation has been revoked');
+  }
+  if (invitation.status === 'accepted') {
+    throw new ApiError(409, 'This invitation has already been accepted');
   }
 
-  const user = await User.findById(req.user.id).select('name email');
-  if (user.email.toLowerCase() !== invitation.email.toLowerCase()) {
-    throw new ApiError(403, 'You can only accept invitations addressed to your email');
+  const currentUser = await User.findById(req.user.id).select('name email emailVerified');
+  if (!currentUser) throw new ApiError(404, 'User not found');
+  if (currentUser.emailVerified === false) {
+    throw new ApiError(
+      403,
+      'Verify your email address before accepting an invitation.',
+      null,
+      'EMAIL_NOT_VERIFIED'
+    );
   }
 
-  const exists = await ProjectMember.findOne({ project: invitation.project._id, user: user._id });
-  if (exists) {
-    invitation.status = 'accepted';
-    invitation.acceptedBy = user._id;
-    invitation.acceptedAt = new Date();
-    await invitation.save();
+  if (currentUser.email.toLowerCase() !== invitation.email.toLowerCase()) {
+    throw new ApiError(
+      403,
+      `This invitation was issued for ${invitation.email}. Please sign in with that email address.`
+    );
+  }
+
+  const alreadyMember = await ProjectMember.findOne({
+    project: invitation.project._id,
+    user: currentUser._id,
+  });
+  if (alreadyMember) {
     throw new ApiError(409, 'You are already a member of this project');
   }
 
+  const acceptedAt = new Date();
   const membership = await withOptionalTransaction(async (session) => {
     const opts = session ? { session } : {};
-    const [m] = await ProjectMember.create(
+    const claimed = await Invitation.updateOne(
+      {
+        _id: invitation._id,
+        status: 'pending',
+        expiresAt: { $gt: acceptedAt },
+      },
+      {
+        $set: {
+          status: 'accepted',
+          acceptedBy: currentUser._id,
+          acceptedAt,
+        },
+      },
+      opts
+    );
+    if (claimed.modifiedCount !== 1) {
+      throw new ApiError(409, 'This invitation is no longer available');
+    }
+
+    const [createdMember] = await ProjectMember.create(
       [
         {
           project: invitation.project._id,
-          user: user._id,
+          user: currentUser._id,
           role: invitation.role,
           invitedBy: invitation.inviter,
         },
       ],
       opts
     );
-    invitation.status = 'accepted';
-    invitation.acceptedBy = user._id;
-    invitation.acceptedAt = new Date();
-    await invitation.save(opts);
-    return m;
+    return createdMember;
   });
 
   await logActivity({
-    actor: user._id,
+    actor: currentUser._id,
     project: invitation.project._id,
     action: 'member.joined',
     entity: 'Member',
     entityId: membership._id,
-    entityTitle: user.name,
+    entityTitle: currentUser.name,
     meta: { role: invitation.role },
+  });
+
+  await createNotification({
+    recipient: invitation.inviter,
+    actor: currentUser._id,
+    project: invitation.project._id,
+    type: 'member_added',
+    message: `${currentUser.name} accepted your invitation to join "${invitation.project.name}"`,
+    entity: 'Project',
+    entityId: invitation.project._id,
+    entityTitle: invitation.project.name,
   });
 
   emitToProject(invitation.project._id, 'project:members_updated', {
     projectId: invitation.project._id,
   });
 
-  res.json({ success: true, projectId: invitation.project._id, membership });
+  res.json({
+    success: true,
+    projectId: invitation.project._id,
+    project: invitation.project,
+    membership,
+  });
 });

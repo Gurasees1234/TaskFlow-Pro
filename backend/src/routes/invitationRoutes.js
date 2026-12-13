@@ -4,14 +4,14 @@ import {
   getEmailStatus,
   verifyInvitationToken,
   acceptInvitation,
-  listMyPendingInvitations,
   acceptInvitationById,
+  listMyPendingInvitations,
 } from '../controllers/invitationController.js';
 
 const router = Router();
 
 // Public link token verification (for invite landing page before login/register)
-router.get('/verify/:token', verifyInvitationToken);
+router.post('/verify', verifyInvitationToken);
 
 router.use(protect);
 router.get('/email-status', getEmailStatus);

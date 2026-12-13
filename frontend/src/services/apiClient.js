@@ -48,6 +48,7 @@ apiClient.interceptors.response.use(
 
     const err = new Error(normalizedMessage);
     err.status = status;
+    err.code = error.response?.data?.error?.code;
     return Promise.reject(err);
   }
 );

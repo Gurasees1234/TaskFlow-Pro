@@ -8,6 +8,7 @@ import {
   transferLeadership,
   deleteProject,
   getProjectMembers,
+  addProjectMember,
   updateProjectMemberRole,
   removeProjectMember,
   getProjectStats,
@@ -32,6 +33,7 @@ router.delete('/:id', deleteProject);
 
 // Project Team Members & RBAC
 router.get('/:id/members', getProjectMembers);
+router.post('/:id/members', addProjectMember);
 router.patch('/:id/members/:userId', updateProjectMemberRole);
 router.delete('/:id/members/:userId', removeProjectMember);
 router.delete('/:id/members', removeProjectMember);

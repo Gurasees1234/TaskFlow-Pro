@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
+import { FolderKanban, Plus } from 'lucide-react';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { WelcomeSection } from '../components/dashboard/WelcomeSection';
 import { ProjectOverview } from '../components/dashboard/ProjectOverview';
@@ -13,10 +14,13 @@ import { ActiveSprint } from '../components/dashboard/ActiveSprint';
 import { TeamActivity } from '../components/dashboard/TeamActivity';
 import { QuickCreateProjectModal } from '../components/dashboard/QuickCreateProjectModal';
 import { QuickCreateIssueModal } from '../components/dashboard/QuickCreateIssueModal';
-import { LoadingState } from '../components/common/StateViews';
+import { EmptyState, LoadingState } from '../components/common/StateViews';
+import { Button } from '../components/ui/Button';
 import styles from './DashboardPage.module.css';
 
 export const DashboardPage = () => {
+  const { projectId: routeProjectId } = useParams();
+  const navigate = useNavigate();
   const outletContext = useOutletContext() || {};
   const {
     searchQuery = '',
@@ -25,6 +29,7 @@ export const DashboardPage = () => {
   } = outletContext;
 
   const {
+    projectId,
     welcome,
     projects,
     issues,
@@ -43,7 +48,7 @@ export const DashboardPage = () => {
     toggleGoal,
     addGoal,
     deleteGoal,
-  } = useDashboardData();
+  } = useDashboardData(routeProjectId || '');
 
   const [showProjModal, setShowProjModal] = useState(false);
   const [showIssueModal, setShowIssueModal] = useState(false);
@@ -75,7 +80,41 @@ export const DashboardPage = () => {
   );
 
   if (loading && projects.length === 0 && issues.length === 0) {
-    return <LoadingState label="Syncing workspace telemetry..." />;
+    return <LoadingState label="Syncing project telemetry..." />;
+  }
+
+  if (!projectId && projects.length === 0) {
+    return (
+      <div id="section-dashboard" className={styles.dashboard}>
+        <EmptyState
+          icon={FolderKanban}
+          title="You don't have any projects yet."
+          description="Create your first project to unlock your Agile dashboard, Kanban board, sprints, and reports."
+          action={
+            <Button variant="primary" icon={Plus} onClick={() => setShowProjModal(true)}>
+              Create First Project
+            </Button>
+          }
+        />
+        <AnimatePresence>
+          {showProjModal && (
+            <QuickCreateProjectModal
+              onClose={() => setShowProjModal(false)}
+              onSubmit={async (proj) => {
+                setActionError('');
+                try {
+                  const created = await addProject(proj);
+                  setShowProjModal(false);
+                  if (created?._id) navigate(`/projects/${created._id}/dashboard`);
+                } catch (err) {
+                  setActionError(err.message);
+                }
+              }}
+            />
+          )}
+        </AnimatePresence>
+      </div>
+    );
   }
 
   return (
@@ -95,7 +134,6 @@ export const DashboardPage = () => {
         </div>
       )}
 
-      {/* Top Section */}
       <WelcomeSection
         data={welcome}
         onCreateProject={() => setShowProjModal(true)}
@@ -104,14 +142,12 @@ export const DashboardPage = () => {
         onClearTeamFilter={() => setActiveTeamFilter('All')}
       />
 
-      {/* Row 1: Overall Information + Weekly Progress + Monthly Progress */}
       <div id="section-statistics" className={styles.topAsymmetricGrid}>
-        <ProjectOverview projects={projects} issues={issues} totalCompletedAllTime={1} />
+        <ProjectOverview projects={projects} issues={issues} />
         <WeeklyProgressCard data={weeklyProgress} />
         <ProjectProgress progress={progress} />
       </div>
 
-      {/* Row 2: Month Goals + Floating Tasks In Process */}
       <div id="section-tasks" className={styles.middleAsymmetricGrid}>
         <MonthGoalsCard
           goals={filteredGoals}
@@ -129,12 +165,10 @@ export const DashboardPage = () => {
         />
       </div>
 
-      {/* Row 3: Last Projects Dark Showcase */}
       <div id="section-documents">
         <LastProjectsSection projects={filteredProjects} />
       </div>
 
-      {/* Row 4: Active Sprint & Team Activity Strip */}
       <div id="section-calendar" className={styles.bottomStripGrid}>
         <ActiveSprint sprint={sprint} />
         <TeamActivity activity={activity} />
@@ -147,8 +181,9 @@ export const DashboardPage = () => {
             onSubmit={async (proj) => {
               setActionError('');
               try {
-                await addProject(proj);
+                const created = await addProject(proj);
                 setShowProjModal(false);
+                if (created?._id) navigate(`/projects/${created._id}/dashboard`);
               } catch (err) {
                 setActionError(err.message);
               }

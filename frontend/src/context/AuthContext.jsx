@@ -45,23 +45,29 @@ export const AuthProvider = ({ children }) => {
     return () => window.removeEventListener('taskflow:unauthorized', onUnauthorized);
   }, [clearSession]);
 
-  const login = useCallback(async (credentials) => {
-    const res = await authService.login(credentials);
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-    setToken(res.token);
-    setUser(res.user);
-    connectSocket();
+  const applySession = useCallback((res) => {
+    if (res?.token && res?.user) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
+      setToken(res.token);
+      setUser(res.user);
+      connectSocket();
+    }
     return res;
   }, []);
 
+  const login = useCallback(async (credentials) => {
+    const res = await authService.login(credentials);
+    return applySession(res);
+  }, [applySession]);
+
   const register = useCallback(async (payload) => {
-    const res = await authService.register(payload);
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-    setToken(res.token);
-    setUser(res.user);
-    connectSocket();
-    return res;
+    return authService.register(payload);
   }, []);
+
+  const verifyEmail = useCallback(async (payload) => {
+    const res = await authService.verifyEmail(payload);
+    return applySession(res);
+  }, [applySession]);
 
   const logout = useCallback(async () => {
     try {
@@ -81,11 +87,12 @@ export const AuthProvider = ({ children }) => {
       isAuthenticated: Boolean(token && user),
       login,
       register,
+      verifyEmail,
       logout,
       refreshProfile,
       setUser,
     }),
-    [user, token, loading, login, register, logout, refreshProfile]
+    [user, token, loading, login, register, verifyEmail, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

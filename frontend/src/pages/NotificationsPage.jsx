@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   AtSign,
   Bell,
@@ -24,12 +25,14 @@ import pageStyles from './WorkspacePages.module.css';
 
 const TYPE_ICON = {
   assignment: UserCheck,
+  reassignment: UserCheck,
   mention: AtSign,
   comment: MessageSquare,
   status_change: GitCommitHorizontal,
-  sprint_event: Zap,
-  invitation: UserPlus,
-  priority_change: GitCommitHorizontal,
+  sprint_started: Zap,
+  sprint_completed: Zap,
+  invitation_received: UserPlus,
+  member_added: UserPlus,
 };
 
 const formatRelative = (dateStr) => {
@@ -49,9 +52,13 @@ const getInitials = (name = 'S') =>
     .join('');
 
 export const NotificationsPage = () => {
-  const { setUnreadCount } = useWorkspace();
+  const { projectId: routeProjectId } = useParams();
+  const { currentProject, setUnreadCount } = useWorkspace();
+  const projectId = routeProjectId || currentProject?._id || '';
+
   const [notifications, setNotifications] = useState([]);
   const [tab, setTab] = useState('all'); // 'all' | 'unread'
+  const [typeFilter, setTypeFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedIssueId, setSelectedIssueId] = useState(null);
@@ -62,6 +69,7 @@ export const NotificationsPage = () => {
     try {
       const res = await notificationService.list({
         unreadOnly: tab === 'unread' ? 'true' : undefined,
+        type: typeFilter || undefined,
       });
       setNotifications(res.notifications || []);
       if (typeof res.unreadCount === 'number') setUnreadCount(res.unreadCount);
@@ -70,7 +78,7 @@ export const NotificationsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, setUnreadCount]);
+  }, [tab, typeFilter, setUnreadCount]);
 
   useEffect(() => {
     loadNotifications();
@@ -78,7 +86,7 @@ export const NotificationsPage = () => {
 
   useEffect(() => {
     const socket = getSocket();
-    if (!socket) return;
+    if (!socket) return undefined;
     const onNew = (notif) => {
       setNotifications((prev) => [notif, ...prev]);
     };
@@ -119,7 +127,7 @@ export const NotificationsPage = () => {
   return (
     <div className={pageStyles.page}>
       <PageHeader
-        eyebrow="Manage"
+        eyebrow={projectId ? `${currentProject?.key || ''} · Notifications` : 'Manage'}
         title="Notifications"
         subtitle="Stay updated on assignments, mentions, comments, sprint milestones, and invitations."
         actions={
@@ -146,6 +154,19 @@ export const NotificationsPage = () => {
             Unread
           </button>
         </div>
+
+        <select className={pageStyles.select} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+          <option value="">All Notification Types</option>
+          <option value="assignment">Assignments</option>
+          <option value="reassignment">Reassignments</option>
+          <option value="mention">@Mentions</option>
+          <option value="comment">Comments</option>
+          <option value="status_change">Status Changes</option>
+          <option value="sprint_started">Sprint Started</option>
+          <option value="sprint_completed">Sprint Completed</option>
+          <option value="invitation_received">Invitations</option>
+          <option value="member_added">Team Additions</option>
+        </select>
       </div>
 
       {loading ? (
@@ -201,7 +222,7 @@ export const NotificationsPage = () => {
                           <Icon size={10} style={{ marginRight: 4, verticalAlign: 'middle' }} />
                           {n.type.replace('_', ' ')}
                         </Badge>
-                        {n.workspace?.name && <Badge variant="neutral">{n.workspace.name}</Badge>}
+                        {n.project?.name && <Badge variant="neutral">{n.project.key} · {n.project.name}</Badge>}
                         {n.entity === 'Issue' && n.entityId && (
                           <button
                             type="button"
@@ -247,4 +268,3 @@ export const NotificationsPage = () => {
     </div>
   );
 };
-

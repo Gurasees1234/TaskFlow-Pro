@@ -8,17 +8,16 @@ const cardVariants = {
   visible: { opacity: 1, y: 0, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] } },
 };
 
-export const ProjectOverview = ({ projects, issues, totalCompletedAllTime = 43 }) => {
+export const ProjectOverview = ({ projects, issues }) => {
   const [copied, setCopied] = useState(false);
 
   const activeProjects = projects.filter((p) => p.active).length;
   const totalIssues = issues.length;
   const completedIssues = issues.filter((i) => i.status === 'Done').length;
   const pendingIssues = issues.filter((i) => i.status !== 'Done').length;
-  const displayCompleted = totalCompletedAllTime - 1 + completedIssues;
 
   const handleCopySummary = () => {
-    const summary = `TaskFlow Pro: ${displayCompleted} tasks done, ${activeProjects} active projects, ${pendingIssues} pending.`;
+    const summary = `TaskFlow Pro: ${completedIssues} tasks done, ${activeProjects} active projects, ${pendingIssues} pending.`;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(summary).catch(() => {});
     }
@@ -35,7 +34,7 @@ export const ProjectOverview = ({ projects, issues, totalCompletedAllTime = 43 }
   return (
     <motion.div variants={cardVariants} initial="hidden" animate="visible" className={styles.card}>
       <div className={styles.header}>
-        <h2 className={styles.title}>Overall Information</h2>
+        <h2 className={styles.title}>Project Overview</h2>
         <button
           type="button"
           onClick={handleCopySummary}
@@ -49,22 +48,22 @@ export const ProjectOverview = ({ projects, issues, totalCompletedAllTime = 43 }
 
       <div className={styles.heroStats}>
         <div className={styles.heroStatBlock}>
-          <span className={styles.heroNumber}>{displayCompleted}</span>
+          <span className={styles.heroNumber}>{completedIssues}</span>
           <span className={styles.heroCaption}>
             Tasks done
             <br />
-            across workspace
+            in project
           </span>
         </div>
 
         <div className={styles.divider} aria-hidden="true" />
 
         <div className={styles.heroStatBlock}>
-          <span className={styles.heroNumber}>{activeProjects}</span>
+          <span className={styles.heroNumber}>{totalIssues}</span>
           <span className={styles.heroCaption}>
-            Active projects
+            Total issues
             <br />
-            {totalIssues} open scope
+            {pendingIssues} remaining
           </span>
         </div>
       </div>

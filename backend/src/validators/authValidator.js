@@ -5,6 +5,30 @@ export const registerSchema = z.object({
   email: z.string().trim().email('Valid email is required').toLowerCase(),
   password: z.string().min(6, 'Password must be at least 6 characters').max(128),
   title: z.string().trim().max(80).optional(),
+  returnTo: z
+    .string()
+    .max(500)
+    .refine((value) => value.startsWith('/') && !value.startsWith('//'), 'Invalid return path')
+    .optional(),
+});
+
+export const verifyEmailSchema = z
+  .object({
+    token: z.string().regex(/^[a-f0-9]{64}$/i, 'Verification token is invalid').optional(),
+    email: z.string().trim().email('Valid email is required').toLowerCase().optional(),
+    code: z.string().trim().regex(/^\d{6}$/, 'Verification code must be 6 digits').optional(),
+  })
+  .refine((data) => Boolean(data.token) || (Boolean(data.email) && Boolean(data.code)), {
+    message: 'Provide either a verification token or your email and 6-digit code',
+  });
+
+export const resendVerificationSchema = z.object({
+  email: z.string().trim().email('Valid email is required').toLowerCase(),
+  returnTo: z
+    .string()
+    .max(500)
+    .refine((value) => value.startsWith('/') && !value.startsWith('//'), 'Invalid return path')
+    .optional(),
 });
 
 export const loginSchema = z.object({

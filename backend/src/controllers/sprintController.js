@@ -7,6 +7,7 @@ import { requireProjectMember } from '../utils/projectAuth.js';
 import { logActivity } from '../utils/activityLogger.js';
 import { createNotification } from '../utils/notificationService.js';
 import { emitToProject } from '../utils/socketBus.js';
+import { attachSubtaskSummaries } from './issueController.js';
 
 const attachSprintMetrics = async (sprints) => {
   const sprintIds = sprints.map((s) => s._id);
@@ -122,10 +123,14 @@ export const getSprint = asyncHandler(async (req, res) => {
     .sort({ order: 1, createdAt: 1 })
     .populate('assignee', 'name email avatarUrl title')
     .populate('reporter', 'name email avatarUrl')
-    .populate('project', 'name key');
+    .populate('project', 'name key')
+    .populate('parentIssue', 'issueKey title type');
 
   const [enriched] = await attachSprintMetrics([sprint]);
-  res.json({ success: true, sprint: { ...enriched, issues: sprintIssues } });
+  res.json({
+    success: true,
+    sprint: { ...enriched, issues: await attachSubtaskSummaries(sprintIssues) },
+  });
 });
 
 export const updateSprint = asyncHandler(async (req, res) => {

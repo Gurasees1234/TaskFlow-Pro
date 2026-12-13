@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -12,9 +12,10 @@ import styles from './AuthPages.module.css';
 export const RegisterPage = () => {
   const { register } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(location.state?.email || '');
   const [title, setTitle] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -31,6 +32,10 @@ export const RegisterPage = () => {
       setError('Password must be at least 6 characters');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter a valid email address');
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -39,8 +44,13 @@ export const RegisterPage = () => {
         email: email.trim(),
         title: title.trim() || undefined,
         password,
+        returnTo: location.state?.from?.pathname,
       });
-      navigate('/projects', { replace: true });
+      const params = new URLSearchParams({ email: email.trim().toLowerCase() });
+      if (location.state?.from?.pathname) {
+        params.set('returnTo', location.state.from.pathname);
+      }
+      navigate(`/verify-email/pending?${params.toString()}`, { replace: true });
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {
@@ -90,6 +100,7 @@ export const RegisterPage = () => {
               <input
                 id="reg-email"
                 type="email"
+                autoComplete="email"
                 className={styles.input}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

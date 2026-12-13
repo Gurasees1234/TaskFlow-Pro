@@ -4,6 +4,7 @@ import Issue from '../models/Issue.js';
 import Sprint from '../models/Sprint.js';
 import { requireProjectMember } from '../utils/projectAuth.js';
 import { emitToProject } from '../utils/socketBus.js';
+import { attachSubtaskSummaries } from './issueController.js';
 
 export const getBacklog = asyncHandler(async (req, res) => {
   const { projectId } = req.params;
@@ -28,11 +29,18 @@ export const getBacklog = asyncHandler(async (req, res) => {
       .limit(Number(limit))
       .populate('assignee', 'name email avatarUrl title')
       .populate('reporter', 'name email avatarUrl')
-      .populate('project', 'name key'),
+      .populate('project', 'name key')
+      .populate('parentIssue', 'issueKey title type'),
     Issue.countDocuments(filter),
   ]);
 
-  res.json({ success: true, total, page: Number(page), limit: Number(limit), issues });
+  res.json({
+    success: true,
+    total,
+    page: Number(page),
+    limit: Number(limit),
+    issues: await attachSubtaskSummaries(issues),
+  });
 });
 
 export const moveToSprint = asyncHandler(async (req, res) => {

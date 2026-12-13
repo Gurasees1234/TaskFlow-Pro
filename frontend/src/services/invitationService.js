@@ -22,7 +22,7 @@ export const invitationService = {
     return data;
   },
   async verifyToken(token) {
-    const { data } = await apiClient.get(`/invitations/verify/${token}`);
+    const { data } = await apiClient.post('/invitations/verify', { token });
     return data;
   },
   async acceptByToken(token) {

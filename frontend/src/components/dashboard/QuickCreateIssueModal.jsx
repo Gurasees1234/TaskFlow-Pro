@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { GlassPanel } from '../ui/GlassPanel';
 import { Button } from '../ui/Button';
+import { useWorkspace } from '../../hooks/useWorkspace';
 import styles from './ModalOverlay.module.css';
 
 const overlayVariants = {
@@ -18,17 +19,17 @@ const panelVariants = {
 };
 
 export const QuickCreateIssueModal = ({ projects, onClose, onSubmit }) => {
+  const { members } = useWorkspace();
   const [title, setTitle] = useState('');
   const [projectId, setProjectId] = useState(projects[0]?.id || '');
   const [priority, setPriority] = useState('Medium');
-  const [assignee, setAssignee] = useState('Alex');
-  const [due, setDue] = useState('2026-12-10');
+  const [assigneeId, setAssigneeId] = useState('');
+  const [due, setDue] = useState('');
   const [errors, setErrors] = useState({});
 
   const validate = () => {
     const errs = {};
-    if (!title.trim()) errs.title = 'Issue title is required';
-    if (title.trim().length > 0 && title.trim().length < 3) errs.title = 'Must be at least 3 characters';
+    if (!title.trim() || title.trim().length < 2) errs.title = 'Issue title must be at least 2 characters';
     if (!projectId) errs.projectId = 'Please select a project';
     return errs;
   };
@@ -40,16 +41,12 @@ export const QuickCreateIssueModal = ({ projects, onClose, onSubmit }) => {
       setErrors(errs);
       return;
     }
-    const selectedProj = projects.find((p) => p.id === projectId);
     onSubmit({
       title: title.trim(),
       projectId,
       priority,
-      status: 'In Progress',
-      progress: 25,
-      team: selectedProj?.team || 'Development',
-      due: due || '2026-12-31',
-      assignee: assignee || 'Alex',
+      due: due || undefined,
+      assigneeId: assigneeId || undefined,
     });
   };
 
@@ -132,13 +129,15 @@ export const QuickCreateIssueModal = ({ projects, onClose, onSubmit }) => {
                 <label className={styles.label}>Assignee</label>
                 <select
                   className={styles.select}
-                  value={assignee}
-                  onChange={(e) => setAssignee(e.target.value)}
+                  value={assigneeId}
+                  onChange={(e) => setAssigneeId(e.target.value)}
                 >
-                  <option value="Alex">Alex</option>
-                  <option value="Sam">Sam</option>
-                  <option value="Mia">Mia</option>
-                  <option value="Elena">Elena</option>
+                  <option value="">Unassigned</option>
+                  {members.map((m) => (
+                    <option key={m.user._id} value={m.user._id}>
+                      {m.user.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 

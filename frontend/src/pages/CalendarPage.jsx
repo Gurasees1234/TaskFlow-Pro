@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { issueService } from '../services/issueService';
@@ -7,14 +8,17 @@ import { PageHeader } from '../components/common/PageHeader';
 import { GlassPanel } from '../components/ui/GlassPanel';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
-import { ErrorState, LoadingState } from '../components/common/StateViews';
+import { EmptyState, ErrorState, LoadingState } from '../components/common/StateViews';
 import { IssueDetailModal } from '../components/common/IssueDetailModal';
 import pageStyles from './WorkspacePages.module.css';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const CalendarPage = () => {
-  const { currentWorkspace } = useWorkspace();
+  const { projectId: routeProjectId } = useParams();
+  const { currentProject } = useWorkspace();
+  const projectId = routeProjectId || currentProject?._id || '';
+
   const [cursor, setCursor] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -26,7 +30,7 @@ export const CalendarPage = () => {
   const [selectedIssueId, setSelectedIssueId] = useState(null);
 
   const loadData = useCallback(async () => {
-    if (!currentWorkspace?._id) {
+    if (!projectId) {
       setLoading(false);
       return;
     }
@@ -34,8 +38,8 @@ export const CalendarPage = () => {
     setError('');
     try {
       const [issRes, sprintList] = await Promise.all([
-        issueService.listWorkspace({ workspaceId: currentWorkspace._id, limit: 250 }),
-        sprintService.list({ workspaceId: currentWorkspace._id }),
+        issueService.listByProject(projectId, { limit: 250 }),
+        sprintService.listByProject(projectId),
       ]);
       setIssues(issRes.issues || []);
       setSprints(sprintList);
@@ -44,11 +48,20 @@ export const CalendarPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentWorkspace?._id]);
+  }, [projectId]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  if (!projectId) {
+    return (
+      <div className={pageStyles.page}>
+        <PageHeader eyebrow="Schedule" title="Schedule & Calendar" />
+        <EmptyState icon={CalendarIcon} title="No project selected" description="Open a project to view its sprint milestones and issue due dates." />
+      </div>
+    );
+  }
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -64,7 +77,7 @@ export const CalendarPage = () => {
   return (
     <div className={pageStyles.page}>
       <PageHeader
-        eyebrow="Overview"
+        eyebrow={currentProject ? `${currentProject.key} · Calendar` : 'Calendar'}
         title="Schedule & Calendar"
         subtitle="Track issue due dates and sprint delivery milestones across the month."
         actions={
@@ -96,11 +109,11 @@ export const CalendarPage = () => {
       ) : error ? (
         <ErrorState message={error} onRetry={loadData} />
       ) : (
-        <GlassPanel padding="md">
+        <GlassPanel padding="md" className={pageStyles.tableWrap}>
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+              gridTemplateColumns: 'repeat(7, minmax(110px, 1fr))',
               gap: 8,
             }}
           >
@@ -206,4 +219,3 @@ export const CalendarPage = () => {
     </div>
   );
 };
-

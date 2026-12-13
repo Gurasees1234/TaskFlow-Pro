@@ -1,8 +1,21 @@
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import User from '../models/User.js';
 import { env } from '../config/env.js';
+import { buildAppUrl, sendVerificationEmail } from '../utils/emailService.js';
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+const generateVerificationCode = () => String(crypto.randomInt(100000, 1000000));
+const VERIFICATION_TTL_MS = 15 * 60 * 1000;
+
+const createVerificationLink = (rawToken, returnTo) => {
+  const url = new URL(buildAppUrl('/verify-email'));
+  url.searchParams.set('token', rawToken);
+  if (returnTo) url.searchParams.set('returnTo', returnTo);
+  return url.toString();
+};
 
 const generateToken = (user) => {
   if (!env.jwtSecret) {
@@ -23,28 +36,49 @@ const sanitizeUser = (user) => ({
   avatarUrl: user.avatarUrl || '',
   notificationPreferences: user.notificationPreferences,
   createdAt: user.createdAt,
+  emailVerified: user.emailVerified !== false,
 });
 
 export const register = asyncHandler(async (req, res) => {
-  const { name, email, password, title } = req.body;
-  const exists = await User.findOne({ email: email.trim().toLowerCase() });
+  const { name, email, password, title, returnTo } = req.body;
+  const normalizedEmail = email.trim().toLowerCase();
+  const exists = await User.findOne({ email: normalizedEmail });
   if (exists) {
     throw new ApiError(409, 'An account with this email already exists');
   }
 
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const verificationCode = generateVerificationCode();
+  const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS);
   const user = await User.create({
     name,
-    email: email.trim().toLowerCase(),
+    email: normalizedEmail,
     password,
     role: 'developer',
     title: title || 'Product Contributor',
+    emailVerified: false,
+    emailVerificationTokenHash: hashToken(rawToken),
+    emailVerificationCodeHash: hashToken(verificationCode),
+    emailVerificationExpiresAt: expiresAt,
   });
 
-  const token = generateToken(user);
+  try {
+    await sendVerificationEmail({
+      to: user.email,
+      verificationUrl: createVerificationLink(rawToken, returnTo),
+      verificationCode,
+      expiresAt,
+    });
+  } catch (error) {
+    await user.deleteOne();
+    throw error;
+  }
+
   res.status(201).json({
     success: true,
-    token,
-    user: sanitizeUser(user),
+    verificationPending: true,
+    email: user.email,
+    message: 'A 6-digit verification code and link have been sent to your email address.',
   });
 });
 
@@ -58,12 +92,121 @@ export const login = asyncHandler(async (req, res) => {
   if (!match) {
     throw new ApiError(401, 'Invalid email or password');
   }
+  if (user.emailVerified === false) {
+    throw new ApiError(
+      403,
+      'Verify your email address before signing in.',
+      null,
+      'EMAIL_NOT_VERIFIED'
+    );
+  }
   const token = generateToken(user);
   res.json({
     success: true,
     token,
     user: sanitizeUser(user),
   });
+});
+
+export const verifyEmail = asyncHandler(async (req, res) => {
+  const { token: rawToken, email, code } = req.body;
+  const now = new Date();
+  const matchFilter = rawToken
+    ? { emailVerificationTokenHash: hashToken(rawToken), emailVerified: false }
+    : {
+        email: email.trim().toLowerCase(),
+        emailVerificationCodeHash: hashToken(code.trim()),
+        emailVerified: false,
+      };
+
+  const user = await User.findOneAndUpdate(
+    {
+      ...matchFilter,
+      emailVerificationExpiresAt: { $gt: now },
+    },
+    {
+      $set: { emailVerified: true, emailVerifiedAt: now },
+      $unset: {
+        emailVerificationTokenHash: 1,
+        emailVerificationCodeHash: 1,
+        emailVerificationExpiresAt: 1,
+      },
+    },
+    { new: true }
+  );
+
+  if (user) {
+    const authToken = generateToken(user);
+    return res.json({
+      success: true,
+      token: authToken,
+      user: sanitizeUser(user),
+      message: 'Email address verified successfully.',
+    });
+  }
+
+  const expiredUser = await User.findOne(matchFilter).select(
+    '+emailVerificationTokenHash +emailVerificationCodeHash +emailVerificationExpiresAt'
+  );
+  if (expiredUser?.emailVerificationExpiresAt <= now) {
+    await User.updateOne(
+      { _id: expiredUser._id },
+      {
+        $unset: {
+          emailVerificationTokenHash: 1,
+          emailVerificationCodeHash: 1,
+          emailVerificationExpiresAt: 1,
+        },
+      }
+    );
+    throw new ApiError(410, 'This verification code or link has expired. Request a new one.');
+  }
+
+  throw new ApiError(400, 'Verification code or link is invalid or has already been used.');
+});
+
+export const resendVerificationEmail = asyncHandler(async (req, res) => {
+  const email = req.body.email.trim().toLowerCase();
+  const genericResponse = {
+    success: true,
+    message: 'If an unverified account exists for that address, a verification email has been sent.',
+  };
+  const user = await User.findOne({ email, emailVerified: false }).select(
+    '+emailVerificationTokenHash +emailVerificationCodeHash +emailVerificationExpiresAt'
+  );
+
+  if (!user) return res.json(genericResponse);
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const verificationCode = generateVerificationCode();
+  const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS);
+  user.emailVerificationTokenHash = hashToken(rawToken);
+  user.emailVerificationCodeHash = hashToken(verificationCode);
+  user.emailVerificationExpiresAt = expiresAt;
+  await user.save();
+
+  try {
+    await sendVerificationEmail({
+      to: user.email,
+      verificationUrl: createVerificationLink(rawToken, req.body.returnTo),
+      verificationCode,
+      expiresAt,
+    });
+  } catch (error) {
+    await User.updateOne(
+      { _id: user._id, emailVerificationTokenHash: hashToken(rawToken) },
+      {
+        $unset: {
+          emailVerificationTokenHash: 1,
+          emailVerificationCodeHash: 1,
+          emailVerificationExpiresAt: 1,
+        },
+      }
+    );
+    throw error;
+  }
+
+  res.json(genericResponse);
 });
 
 export const logout = asyncHandler(async (_req, res) => {
@@ -93,7 +236,27 @@ export const updateProfile = asyncHandler(async (req, res) => {
     if (taken) {
       throw new ApiError(409, 'Email is already in use');
     }
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const verificationCode = generateVerificationCode();
+    const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS);
     user.email = email.trim().toLowerCase();
+    user.emailVerified = false;
+    user.emailVerifiedAt = null;
+    user.emailVerificationTokenHash = hashToken(rawToken);
+    user.emailVerificationCodeHash = hashToken(verificationCode);
+    user.emailVerificationExpiresAt = expiresAt;
+    await user.save();
+    await sendVerificationEmail({
+      to: user.email,
+      verificationUrl: createVerificationLink(rawToken),
+      verificationCode,
+      expiresAt,
+    });
+    return res.json({
+      success: true,
+      user: sanitizeUser(user),
+      message: 'Verify the new email address to continue using your account.',
+    });
   }
   if (name !== undefined) user.name = name;
   if (title !== undefined) user.title = title;

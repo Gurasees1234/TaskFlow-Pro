@@ -29,6 +29,31 @@ const verifyAssigneeInProject = async (projectId, assigneeId) => {
   return assigneeId;
 };
 
+export const attachSubtaskSummaries = async (issues) => {
+  if (!Array.isArray(issues) || issues.length === 0) return [];
+  const ids = issues.map((i) => i._id);
+  const agg = await Issue.aggregate([
+    { $match: { parentIssue: { $in: ids } } },
+    {
+      $group: {
+        _id: '$parentIssue',
+        total: { $sum: 1 },
+        done: { $sum: { $cond: [{ $eq: ['$status', 'done'] }, 1, 0] } },
+      },
+    },
+  ]);
+  const map = new Map(agg.map((a) => [a._id.toString(), { total: a.total, done: a.done }]));
+  return issues.map((i) => {
+    const obj = typeof i.toObject === 'function' ? i.toObject() : i;
+    const counts = map.get(obj._id.toString()) || { total: 0, done: 0 };
+    return {
+      ...obj,
+      subtaskCount: counts.total,
+      completedSubtaskCount: counts.done,
+    };
+  });
+};
+
 export const createIssue = asyncHandler(async (req, res) => {
   const {
     title,
@@ -199,7 +224,13 @@ export const listIssues = asyncHandler(async (req, res) => {
     Issue.countDocuments(filter),
   ]);
 
-  res.json({ success: true, total, page: Number(page), limit: Number(limit), issues });
+  res.json({
+    success: true,
+    total,
+    page: Number(page),
+    limit: Number(limit),
+    issues: await attachSubtaskSummaries(issues),
+  });
 });
 
 export const listMyIssues = asyncHandler(async (req, res) => {
@@ -244,9 +275,10 @@ export const listMyIssues = asyncHandler(async (req, res) => {
     .populate('assignee', 'name email avatarUrl title')
     .populate('reporter', 'name email avatarUrl title')
     .populate('project', 'name key type')
-    .populate('sprint', 'name status');
+    .populate('sprint', 'name status')
+    .populate('parentIssue', 'issueKey title type');
 
-  res.json({ success: true, issues });
+  res.json({ success: true, issues: await attachSubtaskSummaries(issues) });
 });
 
 export const getIssue = asyncHandler(async (req, res) => {
@@ -260,7 +292,7 @@ export const getIssue = asyncHandler(async (req, res) => {
   if (!issue) throw new ApiError(404, 'Issue not found');
   await requireProjectMember(issue.project._id || issue.project, req.user.id);
 
-  const [comments, activity, attachments] = await Promise.all([
+  const [comments, activity, attachments, subtasks] = await Promise.all([
     Comment.find({ issue: issue._id })
       .sort({ createdAt: 1 })
       .populate('author', 'name email avatarUrl title'),
@@ -271,9 +303,14 @@ export const getIssue = asyncHandler(async (req, res) => {
     Attachment.find({ issue: issue._id })
       .sort({ createdAt: -1 })
       .populate('uploadedBy', 'name email avatarUrl'),
+    Issue.find({ parentIssue: issue._id })
+      .sort({ order: 1, createdAt: 1 })
+      .populate('assignee', 'name email avatarUrl title')
+      .populate('reporter', 'name email avatarUrl title')
+      .populate('sprint', 'name status'),
   ]);
 
-  res.json({ success: true, issue, comments, activity, attachments });
+  res.json({ success: true, issue, subtasks, comments, activity, attachments });
 });
 
 export const updateIssue = asyncHandler(async (req, res) => {
@@ -303,7 +340,7 @@ export const updateIssue = asyncHandler(async (req, res) => {
   } = req.body;
 
   const isLeadOrPm = ['project_lead', 'project_manager'].includes(role);
-  if (assignee !== undefined && !isLeadOrPm && assignee !== req.user.id && assignee !== null) {
+  if (assignee !== undefined && assignee !== null && assignee !== '' && !isLeadOrPm && assignee !== req.user.id) {
     throw new ApiError(403, 'Only Project Lead or Project Manager can assign issues to others');
   }
 
@@ -492,6 +529,7 @@ export const deleteIssue = asyncHandler(async (req, res) => {
   await Promise.all([
     Comment.deleteMany({ issue: issue._id }),
     Attachment.deleteMany({ issue: issue._id }),
+    Issue.updateMany({ parentIssue: issue._id }, { $set: { parentIssue: null } }),
     issue.deleteOne(),
   ]);
 
@@ -667,5 +705,123 @@ export const searchIssues = asyncHandler(async (req, res) => {
     Issue.countDocuments(filter),
   ]);
 
-  res.json({ success: true, total, page: Number(page), limit: Number(limit), issues });
+  res.json({
+    success: true,
+    total,
+    page: Number(page),
+    limit: Number(limit),
+    issues: await attachSubtaskSummaries(issues),
+  });
+});
+
+export const createSubtasks = asyncHandler(async (req, res) => {
+  const parent = await Issue.findById(req.params.id);
+  if (!parent) throw new ApiError(404, 'Parent issue not found');
+
+  const { role } = await requireProjectMember(parent.project, req.user.id);
+  if (!canManageIssues(role)) {
+    throw new ApiError(403, 'Viewers cannot divide issues into work tokens');
+  }
+
+  const rawTokens = Array.isArray(req.body?.tokens)
+    ? req.body.tokens
+    : [{
+        title: req.body?.title,
+        assignee: req.body?.assignee,
+        storyPoints: req.body?.storyPoints,
+        priority: req.body?.priority,
+      }];
+
+  const cleaned = rawTokens
+    .map((t) => ({
+      title: String(t?.title || '').trim(),
+      assignee: t?.assignee || null,
+      storyPoints: Number.isFinite(Number(t?.storyPoints))
+        ? Math.max(0, Math.min(100, Number(t.storyPoints)))
+        : 1,
+      priority: ISSUE_PRIORITIES.includes(t?.priority) ? t.priority : parent.priority,
+    }))
+    .filter((t) => t.title.length >= 2);
+
+  if (cleaned.length === 0) {
+    throw new ApiError(400, 'Provide at least one work token title (min 2 characters)');
+  }
+  if (cleaned.length > 25) {
+    throw new ApiError(400, 'Cannot create more than 25 work tokens at once');
+  }
+
+  for (const item of cleaned) {
+    if (item.assignee) {
+      await verifyAssigneeInProject(parent.project, item.assignee);
+    }
+  }
+
+  const existingCount = await Issue.countDocuments({ parentIssue: parent._id });
+  const created = [];
+
+  for (let idx = 0; idx < cleaned.length; idx++) {
+    const item = cleaned[idx];
+    const updatedProject = await Project.findByIdAndUpdate(
+      parent.project,
+      { $inc: { issueCounter: 1 } },
+      { new: true }
+    );
+    const issueKey = `${updatedProject.key || 'ISS'}-${updatedProject.issueCounter}`;
+
+    const subtask = await Issue.create({
+      issueKey,
+      title: item.title,
+      description: '',
+      type: 'task',
+      status: 'todo',
+      priority: item.priority,
+      storyPoints: item.storyPoints,
+      assignee: item.assignee || null,
+      reporter: req.user.id,
+      project: parent.project,
+      sprint: parent.sprint || null,
+      parentIssue: parent._id,
+      order: existingCount + idx,
+    });
+
+    if (parent.sprint) {
+      await Sprint.findByIdAndUpdate(parent.sprint, { $addToSet: { issues: subtask._id } });
+    }
+
+    await subtask.populate([
+      { path: 'assignee', select: 'name email avatarUrl title' },
+      { path: 'reporter', select: 'name email avatarUrl title' },
+      { path: 'project', select: 'name key type' },
+      { path: 'sprint', select: 'name status' },
+      { path: 'parentIssue', select: 'issueKey title type' },
+    ]);
+
+    await logActivity({
+      actor: req.user.id,
+      project: parent.project,
+      action: 'issue.created',
+      entity: 'Issue',
+      entityId: subtask._id,
+      entityTitle: `${subtask.issueKey} ${subtask.title}`,
+      meta: { parentIssueKey: parent.issueKey },
+    });
+
+    if (item.assignee) {
+      await createNotification({
+        recipient: item.assignee,
+        actor: req.user.id,
+        project: parent.project,
+        type: 'assignment',
+        message: `assigned work token ${subtask.issueKey} "${subtask.title}" (under ${parent.issueKey}) to you`,
+        entity: 'Issue',
+        entityId: subtask._id,
+        entityTitle: `${subtask.issueKey} ${subtask.title}`,
+      });
+    }
+
+    emitToProject(parent.project, 'issue:created', subtask);
+    created.push(subtask);
+  }
+
+  res.status(201).json({ success: true, subtasks: created });
 });

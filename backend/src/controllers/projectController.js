@@ -14,7 +14,6 @@ import Attachment from '../models/Attachment.js';
 import DocumentItem from '../models/DocumentItem.js';
 import Goal from '../models/Goal.js';
 import User from '../models/User.js';
-import { env } from '../config/env.js';
 import {
   ROLE_LABELS,
   requireProjectMember,
@@ -23,7 +22,7 @@ import {
 import { logActivity } from '../utils/activityLogger.js';
 import { createNotification } from '../utils/notificationService.js';
 import { emitToProject } from '../utils/socketBus.js';
-import { isGmailConfigured, sendInvitationEmail } from '../utils/emailService.js';
+import { buildAppUrl, isGmailConfigured, sendInvitationEmail } from '../utils/emailService.js';
 import { deleteLocalFile } from '../utils/storageService.js';
 
 const VALID_TYPES = [
@@ -163,15 +162,40 @@ export const createProject = asyncHandler(async (req, res) => {
     } else {
       for (const entry of initialMembers) {
         const email = String(entry?.email || '').trim().toLowerCase();
-        if (!email || email === inviterUser?.email?.toLowerCase()) continue;
-        const inviteRole = PROJECT_ROLES.includes(entry?.role) && entry.role !== 'project_lead'
-          ? entry.role
-          : 'developer';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          invitationWarnings.push(`Invalid invitation email: ${email || '(empty)'}`);
+          continue;
+        }
+        const inviteRole = entry?.role === undefined ? 'developer' : entry.role;
+        if (!PROJECT_ROLES.includes(inviteRole) || inviteRole === 'project_lead') {
+          invitationWarnings.push(`Invalid invitation role for ${email}.`);
+          continue;
+        }
         try {
+          const existingUser = await User.findOne({ email }).select('_id');
+          if (existingUser && await ProjectMember.exists({ project: created._id, user: existingUser._id })) {
+            invitationWarnings.push(`${email} is already a member of this project.`);
+            continue;
+          }
+          await Invitation.updateMany(
+            { project: created._id, email, status: 'pending', expiresAt: { $lte: new Date() } },
+            { $set: { status: 'expired' } }
+          );
+          if (
+            await Invitation.exists({
+              project: created._id,
+              email,
+              status: 'pending',
+              expiresAt: { $gt: new Date() },
+            })
+          ) {
+            invitationWarnings.push(`An active invitation already exists for ${email}.`);
+            continue;
+          }
           const rawToken = crypto.randomBytes(32).toString('hex');
           const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-          const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
-          await Invitation.create({
+          const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+          const invitation = await Invitation.create({
             project: created._id,
             inviter: req.user.id,
             email,
@@ -179,18 +203,23 @@ export const createProject = asyncHandler(async (req, res) => {
             tokenHash,
             expiresAt,
           });
-          await sendInvitationEmail({
-            to: email,
-            projectName: created.name,
-            projectKey: created.key,
-            inviterName: inviterUser?.name || 'Project Lead',
-            inviterEmail: inviterUser?.email || '',
-            roleLabel: ROLE_LABELS[inviteRole] || inviteRole,
-            inviteUrl: `${env.appBaseUrl.replace(/\/$/, '')}/invite/${rawToken}`,
-            expiresAt,
-          });
+          try {
+            await sendInvitationEmail({
+              to: email,
+              projectName: created.name,
+              projectKey: created.key,
+              inviterName: inviterUser?.name || 'Project Lead',
+              inviterEmail: inviterUser?.email || '',
+              roleLabel: ROLE_LABELS[inviteRole] || inviteRole,
+              inviteUrl: buildAppUrl(`/invite/${rawToken}`),
+              expiresAt,
+            });
+          } catch (error) {
+            await invitation.deleteOne();
+            throw error;
+          }
         } catch (err) {
-          invitationWarnings.push(`Failed to invite ${email}: ${err.message}`);
+          invitationWarnings.push(`Failed to invite ${email}: ${err.message || 'email delivery failed'}`);
         }
       }
     }
@@ -531,6 +560,90 @@ export const getProjectMembers = asyncHandler(async (req, res) => {
     });
 
   res.json({ success: true, members: membersWithStats });
+});
+
+export const addProjectMember = asyncHandler(async (req, res) => {
+  const { project, role: actorRole } = await requireProjectMember(req.params.id, req.user.id, [
+    'project_lead',
+    'project_manager',
+  ]);
+
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const role = req.body?.role || 'developer';
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError(400, 'Please enter a valid email address');
+  }
+  if (!PROJECT_ROLES.includes(role)) {
+    throw new ApiError(400, `Role must be one of: ${PROJECT_ROLES.join(', ')}`);
+  }
+  if (role === 'project_lead' && actorRole !== 'project_lead') {
+    throw new ApiError(403, 'Only the Project Lead can add another Project Lead');
+  }
+
+  const targetUser = await User.findOne({ email }).select('name email avatarUrl title emailVerified');
+  if (!targetUser) {
+    throw new ApiError(
+      404,
+      'No TaskFlow Pro account found with this email. Use "Invite via Email" so they can register and join.',
+      null,
+      'USER_NOT_FOUND'
+    );
+  }
+
+  const existing = await ProjectMember.findOne({ project: project._id, user: targetUser._id });
+  if (existing) {
+    throw new ApiError(409, `${targetUser.name} is already a member of this project`);
+  }
+
+  const membership = await ProjectMember.create({
+    project: project._id,
+    user: targetUser._id,
+    role,
+    invitedBy: req.user.id,
+  });
+
+  await Invitation.updateMany(
+    { project: project._id, email, status: 'pending' },
+    { $set: { status: 'accepted', acceptedBy: targetUser._id, acceptedAt: new Date() } }
+  );
+
+  await logActivity({
+    actor: req.user.id,
+    project: project._id,
+    action: 'member.joined',
+    entity: 'Member',
+    entityId: membership._id,
+    entityTitle: targetUser.name,
+    meta: { role, addedDirectly: true },
+  });
+
+  await createNotification({
+    recipient: targetUser._id,
+    actor: req.user.id,
+    project: project._id,
+    type: 'member_added',
+    message: `added you to project "${project.name}" (${project.key}) as ${ROLE_LABELS[role] || role}`,
+    entity: 'Project',
+    entityId: project._id,
+    entityTitle: project.name,
+  });
+
+  emitToProject(project._id, 'project:members_updated', { projectId: project._id });
+
+  res.status(201).json({
+    success: true,
+    member: {
+      _id: membership._id,
+      user: targetUser,
+      role: membership.role,
+      roleLabel: ROLE_LABELS[membership.role] || membership.role,
+      joinedAt: membership.joinedAt,
+      assignedCount: 0,
+      activeTaskCount: 0,
+      completedCount: 0,
+    },
+  });
 });
 
 export const updateProjectMemberRole = asyncHandler(async (req, res) => {

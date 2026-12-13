@@ -78,12 +78,14 @@ export const Sidebar = ({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
     ? [
         { to: `${projectPrefix}/dashboard`, label: 'Dashboard', icon: LayoutDashboard },
         { to: `${projectPrefix}/my-tasks`, label: 'My Tasks', icon: CheckSquare },
-        { to: `${projectPrefix}/board`, label: 'Board', icon: Columns3 },
+        { to: `${projectPrefix}/calendar`, label: 'Calendar', icon: Calendar },
+        { to: `${projectPrefix}/documents`, label: 'Documents', icon: FileText },
       ]
     : OVERVIEW_NAV;
   const projectNav = projectPrefix
     ? [
         { to: '/projects', label: 'Projects', icon: Briefcase },
+        { to: `${projectPrefix}/board`, label: 'Board', icon: Columns3 },
         { to: `${projectPrefix}/backlog`, label: 'Backlog', icon: ListTodo, badgeKey: 'backlog' },
         { to: `${projectPrefix}/sprints`, label: 'Sprints', icon: Zap },
         { to: `${projectPrefix}/reports`, label: 'Reports', icon: BarChart3 },

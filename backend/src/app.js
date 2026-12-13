@@ -33,6 +33,14 @@ const authLimiter = createRateLimiter({
 
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
+app.use(
+  ['/api/auth/verify-email', '/api/auth/resend-verification'],
+  createRateLimiter({
+    windowMs: 15 * 60_000,
+    max: 5,
+    message: 'Too many verification attempts, please wait and retry.',
+  })
+);
 app.use('/api', apiLimiter, apiRoutes);
 
 app.use(notFound);

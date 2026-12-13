@@ -103,6 +103,15 @@
   font-size: var(--text-xs);
 }
 
+.successBox {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+  color: #15803d;
+  font-size: var(--text-xs);
+}
+
 .demoBox {
   padding: var(--space-3);
   border-radius: var(--radius-sm);
