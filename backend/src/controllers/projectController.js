@@ -103,7 +103,7 @@ export const createProject = asyncHandler(async (req, res) => {
     : [];
 
   const created = await withOptionalTransaction(async (session) => {
-    const createOpts = session ? { session } : {};
+    const createOpts = session ? { session, ordered: true } : { ordered: true };
     const [project] = await Project.create(
       [
         {

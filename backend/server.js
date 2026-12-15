@@ -28,10 +28,4 @@ const startServer = async () => {
 
 startServer();
 
-// At the bottom of backend/server.js
-if (process.env.NODE_ENV !== 'production') {
-  const PORT = process.env.PORT || 5000;
-  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-}
-
 export default app; // Use `module.exports = app;` if you use CommonJS (require)
