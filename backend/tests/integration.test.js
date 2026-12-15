@@ -62,6 +62,7 @@ const run = async () => {
     const bobEmail = makeEmail('bob');
     const eveEmail = makeEmail('eve');
     const outsiderEmail = makeEmail('outsider');
+    const frankEmail = makeEmail('frank');
 
     const registerA = await req('POST', '/auth/register', {
       name: 'Alice Test',
@@ -92,6 +93,13 @@ const run = async () => {
       password: 'Password123!',
     });
     createdUserIds.push(outsiderDoc._id);
+
+    const frankDoc = await User.create({
+      name: 'Frank Test',
+      email: frankEmail,
+      password: 'Password123!',
+    });
+    createdUserIds.push(frankDoc._id);
 
     // Duplicate register returns 409
     const dupReg = await req('POST', '/auth/register', { name: 'Alice Test', email: aliceEmail, password: 'Password123!' });
@@ -162,6 +170,18 @@ const run = async () => {
 
     const members = await req('GET', `/projects/${projId}/members`, null, tokenA);
     assert(members.status === 200 && members.data.members.length === 2, 'Members list must show Alice & Bob');
+
+    const bobAddsFrank = await req(
+      'POST',
+      `/projects/${projId}/members`,
+      { email: frankEmail, role: 'tester' },
+      tokenB
+    );
+    assert(
+      bobAddsFrank.status === 201 && bobAddsFrank.data.member?.role === 'tester',
+      'Developer must be able to add a standard member'
+    );
+    console.log('✓ Developer can add a standard project member');
 
     // 4b. Invitation acceptance does not require email verification
     const inviteToken = 'a'.repeat(64);

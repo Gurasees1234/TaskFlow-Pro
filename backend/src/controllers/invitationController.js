@@ -31,6 +31,8 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
   const { project, role: actorRole } = await requireProjectMember(projectId, req.user.id, [
     'project_lead',
     'project_manager',
+    'developer',
+    'tester',
   ]);
 
   if (!isGmailConfigured()) {
@@ -77,6 +79,16 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
 
     if (item.role === 'project_lead' && actorRole !== 'project_lead') {
       failed.push({ email: item.email, reason: 'Only Project Lead can invite another Project Lead' });
+      continue;
+    }
+    if (
+      !['project_lead', 'project_manager'].includes(actorRole) &&
+      ['project_lead', 'project_manager'].includes(item.role)
+    ) {
+      failed.push({
+        email: item.email,
+        reason: 'Developers and testers can only invite standard project members',
+      });
       continue;
     }
 
@@ -183,7 +195,12 @@ export const createProjectInvitations = asyncHandler(async (req, res) => {
 
 export const listProjectInvitations = asyncHandler(async (req, res) => {
   const { projectId } = req.params;
-  await requireProjectMember(projectId, req.user.id, ['project_lead', 'project_manager']);
+  await requireProjectMember(projectId, req.user.id, [
+    'project_lead',
+    'project_manager',
+    'developer',
+    'tester',
+  ]);
 
   await Invitation.updateMany(
     { project: projectId, status: 'pending', expiresAt: { $lte: new Date() } },

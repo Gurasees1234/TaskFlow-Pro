@@ -566,6 +566,8 @@ export const addProjectMember = asyncHandler(async (req, res) => {
   const { project, role: actorRole } = await requireProjectMember(req.params.id, req.user.id, [
     'project_lead',
     'project_manager',
+    'developer',
+    'tester',
   ]);
 
   const email = String(req.body?.email || '').trim().toLowerCase();
@@ -579,6 +581,12 @@ export const addProjectMember = asyncHandler(async (req, res) => {
   }
   if (role === 'project_lead' && actorRole !== 'project_lead') {
     throw new ApiError(403, 'Only the Project Lead can add another Project Lead');
+  }
+  if (
+    !['project_lead', 'project_manager'].includes(actorRole) &&
+    ['project_manager', 'project_lead'].includes(role)
+  ) {
+    throw new ApiError(403, 'Developers and testers can only invite standard project members');
   }
 
   const targetUser = await User.findOne({ email }).select('name email avatarUrl title');

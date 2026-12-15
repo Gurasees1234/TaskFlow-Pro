@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
   Briefcase,
@@ -44,10 +44,13 @@ const getInitials = (name = 'U') =>
 
 export const TeamMembersPage = () => {
   const { projectId: routeProjectId } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { currentProject, activeRole, refreshWorkspaceMeta } = useWorkspace();
   const projectId = routeProjectId || currentProject?._id || '';
   const canManage = ['project_lead', 'project_manager'].includes(activeRole);
+  const canInvite = ['project_lead', 'project_manager', 'developer', 'tester'].includes(activeRole);
+  const canInviteManagers = ['project_lead', 'project_manager'].includes(activeRole);
 
   const [members, setMembers] = useState([]);
   const [invitations, setInvitations] = useState([]);
@@ -82,7 +85,7 @@ export const TeamMembersPage = () => {
       const memberList = await projectService.getMembers(projectId);
       setMembers(memberList);
 
-      if (canManage) {
+      if (canInvite) {
         const [invList, smtp] = await Promise.all([
           invitationService.listByProject(projectId).catch(() => []),
           invitationService.getEmailStatus().catch(() => null),
@@ -97,7 +100,7 @@ export const TeamMembersPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [projectId, canManage]);
+  }, [projectId, canInvite]);
 
   useEffect(() => {
     loadData();
@@ -252,6 +255,11 @@ export const TeamMembersPage = () => {
           icon={Users}
           title="No project selected"
           description="Select or create a project first to view and manage its team members."
+          action={
+            <Button variant="primary" icon={Briefcase} onClick={() => navigate('/projects')}>
+              Select Project
+            </Button>
+          }
         />
       </div>
     );
@@ -290,7 +298,7 @@ export const TeamMembersPage = () => {
         title="Team Members"
         subtitle="Add teammates instantly, send Gmail invitations, and manage project roles."
         actions={
-          canManage && (
+          canInvite && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Button variant="secondary" icon={Mail} onClick={() => openModal('invite')}>
                 Invite via Email
@@ -470,7 +478,7 @@ export const TeamMembersPage = () => {
         </GlassPanel>
       )}
 
-      {canManage && invitations.length > 0 && (
+      {canInvite && invitations.length > 0 && (
         <GlassPanel padding="md">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <div>
@@ -506,7 +514,7 @@ export const TeamMembersPage = () => {
                       {new Date(inv.expiresAt).toLocaleDateString()}
                     </td>
                     <td style={{ textAlign: 'right' }}>
-                      {['pending', 'expired'].includes(inv.status) && (
+                      {canManage && ['pending', 'expired'].includes(inv.status) && (
                         <div style={{ display: 'inline-flex', gap: 6 }}>
                           <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => handleResendInvite(inv._id)}>
                             Resend
@@ -582,7 +590,7 @@ export const TeamMembersPage = () => {
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value)}
                     >
-                      <option value="project_manager">Project Manager</option>
+                      {canInviteManagers && <option value="project_manager">Project Manager</option>}
                       <option value="developer">Developer</option>
                       <option value="tester">Tester / QA</option>
                       <option value="viewer">Viewer</option>
@@ -636,7 +644,7 @@ export const TeamMembersPage = () => {
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value)}
                     >
-                      <option value="project_manager">Project Manager</option>
+                      {canInviteManagers && <option value="project_manager">Project Manager</option>}
                       <option value="developer">Developer</option>
                       <option value="tester">Tester / QA</option>
                       <option value="viewer">Viewer</option>

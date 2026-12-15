@@ -47,7 +47,8 @@ export const canManageSprints = (role) => ['project_lead', 'project_manager'].in
 
 export const canAssignWork = (role) => ['project_lead', 'project_manager'].includes(role);
 
-export const canInviteMembers = (role) => ['project_lead', 'project_manager'].includes(role);
+export const canInviteMembers = (role) =>
+  ['project_lead', 'project_manager', 'developer', 'tester'].includes(role);
 
 export const withOptionalTransaction = async (work) => {
   const session = await mongoose.startSession();
