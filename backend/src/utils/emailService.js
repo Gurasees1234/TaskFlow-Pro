@@ -19,7 +19,7 @@ const createGmailTransporter = () => {
     socketTimeout: 15_000,
     auth: {
       user: env.gmailUser.trim(),
-      pass: env.gmailAppPassword.trim(),
+      pass: env.gmailAppPassword.replace(/\s+/g, ''),
     },
   });
 };
@@ -149,6 +149,9 @@ const sendEmail = async ({ to, subject, text, html }) => {
     });
     return { messageId: info.messageId };
   } catch {
-    throw new ApiError(502, 'Failed to deliver email through Gmail SMTP');
+    throw new ApiError(
+      502,
+      'Failed to deliver email through Gmail SMTP. Verify GMAIL_USER and GMAIL_APP_PASSWORD in the Render environment.'
+    );
   }
 };
