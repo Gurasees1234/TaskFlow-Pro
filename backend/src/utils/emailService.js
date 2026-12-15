@@ -13,7 +13,9 @@ const createGmailTransporter = () => {
     );
   }
   return nodemailer.createTransport({
-    service: 'gmail',
+    host: 'smtp.gmail.com',
+    port: 465,
+    secure: true,
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
     socketTimeout: 15_000,
@@ -148,7 +150,13 @@ const sendEmail = async ({ to, subject, text, html }) => {
       html,
     });
     return { messageId: info.messageId };
-  } catch {
+  } catch (err) {
+    console.error('[email] Gmail SMTP delivery failed:', {
+      code: err?.code,
+      responseCode: err?.responseCode,
+      command: err?.command,
+      message: err?.message,
+    });
     throw new ApiError(
       502,
       'Failed to deliver email through Gmail SMTP. Verify GMAIL_USER and GMAIL_APP_PASSWORD in the Render environment.'
