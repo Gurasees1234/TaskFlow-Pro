@@ -34,8 +34,8 @@ export const initializeSockets = (httpServer) => {
     }
 
     try {
-      const user = await User.findOne({ _id: decoded.id, emailVerified: { $ne: false } }).select('_id');
-      if (!user) return next(new Error('Email verification required'));
+      const user = await User.findById(decoded.id).select('_id');
+      if (!user) return next(new Error('User not found'));
       socket.userId = user._id.toString();
       return next();
     } catch {

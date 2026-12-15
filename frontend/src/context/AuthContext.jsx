@@ -62,13 +62,9 @@ export const AuthProvider = ({ children }) => {
 
   const register = useCallback(async (payload) => {
     clearSession();
-    return authService.register(payload);
-  }, [clearSession]);
-
-  const verifyEmail = useCallback(async (payload) => {
-    const res = await authService.verifyEmail(payload);
+    const res = await authService.register(payload);
     return applySession(res);
-  }, [applySession]);
+  }, [applySession, clearSession]);
 
   const logout = useCallback(async () => {
     try {
@@ -88,12 +84,11 @@ export const AuthProvider = ({ children }) => {
       isAuthenticated: Boolean(token && user),
       login,
       register,
-      verifyEmail,
       logout,
       refreshProfile,
       setUser,
     }),
-    [user, token, loading, login, register, verifyEmail, logout, refreshProfile]
+    [user, token, loading, login, register, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

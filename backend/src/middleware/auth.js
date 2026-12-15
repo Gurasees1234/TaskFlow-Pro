@@ -20,17 +20,6 @@ export const protect = async (req, _res, next) => {
     if (!user) {
       return next(new ApiError(401, 'User not found'));
     }
-    if (user.emailVerified === false) {
-      return next(
-        new ApiError(
-          403,
-          'Verify your email address before accessing TaskFlow Pro.',
-          null,
-          'EMAIL_NOT_VERIFIED'
-        )
-      );
-    }
-
     req.user = {
       id: user._id.toString(),
       role: user.role,

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -11,6 +11,7 @@ import styles from './AuthPages.module.css';
 
 export const RegisterPage = () => {
   const { register } = useAuth();
+  const navigate = useNavigate();
   const location = useLocation();
 
   const [name, setName] = useState('');
@@ -46,11 +47,8 @@ export const RegisterPage = () => {
         password,
         returnTo: location.state?.from?.pathname,
       });
-      const params = new URLSearchParams({ email: normalizedEmail });
-      if (location.state?.from?.pathname) {
-        params.set('returnTo', location.state.from.pathname);
-      }
-      window.location.replace(`/verify-email/pending?${params.toString()}`);
+      const returnTo = location.state?.from?.pathname;
+      navigate(returnTo || '/projects', { replace: true });
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {

@@ -32,16 +32,7 @@ export const LoginPage = () => {
       await login({ email: email.trim(), password });
       navigate(redirectTo, { replace: true });
     } catch (err) {
-      if (err.status === 403 || err.code === 'EMAIL_NOT_VERIFIED') {
-        const params = new URLSearchParams({ email: email.trim().toLowerCase() });
-        if (redirectTo !== '/projects') params.set('returnTo', redirectTo);
-        navigate(`/verify-email/pending?${params.toString()}`, {
-          replace: true,
-          state: { email: email.trim().toLowerCase() },
-        });
-      } else {
-        setError(err.message || 'Sign in failed');
-      }
+      setError(err.message || 'Sign in failed');
     } finally {
       setSubmitting(false);
     }

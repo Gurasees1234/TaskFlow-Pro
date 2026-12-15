@@ -349,16 +349,8 @@ export const acceptInvitation = asyncHandler(async (req, res) => {
     throw new ApiError(409, 'This invitation has already been accepted');
   }
 
-  const currentUser = await User.findById(req.user.id).select('name email emailVerified');
+  const currentUser = await User.findById(req.user.id).select('name email');
   if (!currentUser) throw new ApiError(404, 'User not found');
-  if (currentUser.emailVerified === false) {
-    throw new ApiError(
-      403,
-      'Verify your email address before accepting an invitation.',
-      null,
-      'EMAIL_NOT_VERIFIED'
-    );
-  }
 
   if (currentUser.email.toLowerCase() !== invitation.email.toLowerCase()) {
     throw new ApiError(
@@ -518,16 +510,8 @@ export const acceptInvitationById = asyncHandler(async (req, res) => {
     throw new ApiError(409, 'This invitation has already been accepted');
   }
 
-  const currentUser = await User.findById(req.user.id).select('name email emailVerified');
+  const currentUser = await User.findById(req.user.id).select('name email');
   if (!currentUser) throw new ApiError(404, 'User not found');
-  if (currentUser.emailVerified === false) {
-    throw new ApiError(
-      403,
-      'Verify your email address before accepting an invitation.',
-      null,
-      'EMAIL_NOT_VERIFIED'
-    );
-  }
 
   if (currentUser.email.toLowerCase() !== invitation.email.toLowerCase()) {
     throw new ApiError(

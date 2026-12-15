@@ -9,15 +9,6 @@ export const authService = {
     const { data } = await apiClient.post('/auth/login', payload);
     return data;
   },
-  async verifyEmail(payload) {
-    const body = typeof payload === 'string' ? { token: payload } : payload;
-    const { data } = await apiClient.post('/auth/verify-email', body);
-    return data;
-  },
-  async resendVerification(payload) {
-    const { data } = await apiClient.post('/auth/resend-verification', payload);
-    return data;
-  },
   async logout() {
     const { data } = await apiClient.post('/auth/logout');
     return data;

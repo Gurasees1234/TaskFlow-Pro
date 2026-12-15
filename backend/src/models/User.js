@@ -5,11 +5,6 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    emailVerified: { type: Boolean, default: false },
-    emailVerifiedAt: { type: Date, default: null },
-    emailVerificationTokenHash: { type: String, default: null, select: false },
-    emailVerificationCodeHash: { type: String, default: null, select: false },
-    emailVerificationExpiresAt: { type: Date, default: null, select: false },
     password: { type: String, required: true, minlength: 6 },
     role: {
       type: String,
@@ -28,15 +23,6 @@ const userSchema = new mongoose.Schema(
     },
   },
   { timestamps: true }
-);
-
-userSchema.index(
-  { emailVerificationTokenHash: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { emailVerificationTokenHash: { $type: 'string' } },
-    name: 'unique_email_verification_token_hash',
-  }
 );
 
 userSchema.pre('save', async function (next) {

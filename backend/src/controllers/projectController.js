@@ -581,7 +581,7 @@ export const addProjectMember = asyncHandler(async (req, res) => {
     throw new ApiError(403, 'Only the Project Lead can add another Project Lead');
   }
 
-  const targetUser = await User.findOne({ email }).select('name email avatarUrl title emailVerified');
+  const targetUser = await User.findOne({ email }).select('name email avatarUrl title');
   if (!targetUser) {
     throw new ApiError(
       404,

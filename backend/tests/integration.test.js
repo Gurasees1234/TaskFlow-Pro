@@ -13,6 +13,7 @@ import Issue from '../src/models/Issue.js';
 import Comment from '../src/models/Comment.js';
 import ActivityLog from '../src/models/ActivityLog.js';
 import Notification from '../src/models/Notification.js';
+import Invitation from '../src/models/Invitation.js';
 import DocumentItem from '../src/models/DocumentItem.js';
 import Goal from '../src/models/Goal.js';
 
@@ -20,7 +21,6 @@ const assert = (cond, msg) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);
 };
 
-const hashVal = (v) => crypto.createHash('sha256').update(v).digest('hex');
 const RUN_ID = Date.now().toString(36);
 const makeEmail = (name) => `${name}.${RUN_ID}@testrun.invalid`;
 
@@ -57,27 +57,25 @@ const run = async () => {
     assert(health.data.database.status === 'connected', 'MongoDB health not connected');
     console.log('✓ Health check passed');
 
-    // 2. Create Alice (unverified first to test 6-digit OTP verification -> auto-token), Bob, and Eve
+    // 2. Register Alice immediately, then create Bob, Eve, and an outsider
     const aliceEmail = makeEmail('alice');
     const bobEmail = makeEmail('bob');
     const eveEmail = makeEmail('eve');
-    const otpCode = '482913';
+    const outsiderEmail = makeEmail('outsider');
 
-    const aliceDoc = await User.create({
+    const registerA = await req('POST', '/auth/register', {
       name: 'Alice Test',
       email: aliceEmail,
       password: 'Password123!',
-      emailVerified: false,
-      emailVerificationCodeHash: hashVal(otpCode),
-      emailVerificationExpiresAt: new Date(Date.now() + 10 * 60_000),
     });
-    createdUserIds.push(aliceDoc._id);
+    assert(registerA.status === 201 && registerA.data.token, 'Immediate registration failed');
+    const tokenA = registerA.data.token;
+    createdUserIds.push(registerA.data.user.id);
 
     const bobDoc = await User.create({
       name: 'Bob Test',
       email: bobEmail,
       password: 'Password123!',
-      emailVerified: true,
     });
     createdUserIds.push(bobDoc._id);
 
@@ -85,25 +83,21 @@ const run = async () => {
       name: 'Eve Test',
       email: eveEmail,
       password: 'Password123!',
-      emailVerified: true,
     });
     createdUserIds.push(eveDoc._id);
 
-    // Unverified Alice cannot login yet (403 EMAIL_NOT_VERIFIED)
-    const unverifiedLogin = await req('POST', '/auth/login', { email: aliceEmail, password: 'Password123!' });
-    assert(unverifiedLogin.status === 403 && unverifiedLogin.data.error?.code === 'EMAIL_NOT_VERIFIED', 'Unverified user login must return 403 EMAIL_NOT_VERIFIED');
-    console.log('✓ Unverified user correctly blocked until OTP verification');
-
-    // Verify Alice with 6-digit code -> auto-issues JWT token
-    const verifyRes = await req('POST', '/auth/verify-email', { email: aliceEmail, code: otpCode });
-    assert(verifyRes.status === 200 && verifyRes.data.token && verifyRes.data.user?.emailVerified === true, `OTP verify failed: ${JSON.stringify(verifyRes.data)}`);
-    const tokenA = verifyRes.data.token;
-    console.log('✓ 6-digit email verification succeeded and issued JWT');
+    const outsiderDoc = await User.create({
+      name: 'Outsider Test',
+      email: outsiderEmail,
+      password: 'Password123!',
+    });
+    createdUserIds.push(outsiderDoc._id);
 
     // Duplicate register returns 409
     const dupReg = await req('POST', '/auth/register', { name: 'Alice Test', email: aliceEmail, password: 'Password123!' });
     assert(dupReg.status === 409, 'Duplicate register must return 409');
     console.log('✓ Duplicate register correctly returns 409');
+    console.log('✓ Registration immediately issues a JWT');
 
     // Login Bob & Eve
     const loginB = await req('POST', '/auth/login', { email: bobEmail, password: 'Password123!' });
@@ -114,6 +108,13 @@ const run = async () => {
     const loginE = await req('POST', '/auth/login', { email: eveEmail, password: 'Password123!' });
     assert(loginE.status === 200 && loginE.data.token, 'Eve login failed');
     const tokenE = loginE.data.token;
+
+    const loginOutsider = await req('POST', '/auth/login', {
+      email: outsiderEmail,
+      password: 'Password123!',
+    });
+    assert(loginOutsider.status === 200 && loginOutsider.data.token, 'Outsider login failed');
+    const tokenOutsider = loginOutsider.data.token;
 
     const badLogin = await req('POST', '/auth/login', { email: aliceEmail, password: 'wrongpass' });
     assert(badLogin.status === 401, 'Bad login must return 401');
@@ -162,6 +163,23 @@ const run = async () => {
     const members = await req('GET', `/projects/${projId}/members`, null, tokenA);
     assert(members.status === 200 && members.data.members.length === 2, 'Members list must show Alice & Bob');
 
+    // 4b. Invitation acceptance does not require email verification
+    const inviteToken = 'a'.repeat(64);
+    await Invitation.create({
+      project: projId,
+      inviter: registerA.data.user.id,
+      email: eveEmail,
+      role: 'tester',
+      tokenHash: crypto.createHash('sha256').update(inviteToken).digest('hex'),
+      expiresAt: new Date(Date.now() + 24 * 3600_000),
+      status: 'pending',
+    });
+    const verifyInvite = await req('POST', '/invitations/verify', { token: inviteToken });
+    assert(verifyInvite.status === 200 && verifyInvite.data.valid, 'Invitation verification failed');
+    const acceptInvite = await req('POST', '/invitations/accept', { token: inviteToken }, tokenE);
+    assert(acceptInvite.status === 200 && acceptInvite.data.projectId === projId, 'Invitation acceptance failed');
+    console.log('✓ Invitation acceptance adds a newly registered user without email verification');
+
     // 5. Issue CRUD + Work Tokens (subtasks)
     const iss1 = await req('POST', '/issues', {
       title: 'Implement Agile Board',
@@ -190,9 +208,14 @@ const run = async () => {
     const bobStatus = await req('PATCH', `/issues/${token1Id}/status`, { status: 'done' }, tokenB);
     assert(bobStatus.status === 200 && bobStatus.data.issue.status === 'done', 'Bob status update failed');
 
-    // Eve (outsider) cannot update issue
-    const eveStatus = await req('PATCH', `/issues/${token1Id}/status`, { status: 'todo' }, tokenE);
-    assert(eveStatus.status === 403, 'Outsider Eve must get 403');
+    // An unrelated user cannot update issue
+    const outsiderStatus = await req(
+      'PATCH',
+      `/issues/${token1Id}/status`,
+      { status: 'todo' },
+      tokenOutsider
+    );
+    assert(outsiderStatus.status === 403, 'Outsider must get 403');
     console.log('✓ Issue status & RBAC isolation verified');
 
     // 6. Sprint + Backlog flow
@@ -248,6 +271,7 @@ const run = async () => {
         ProjectMember.deleteMany({ project: { $in: createdProjectIds } }),
         ActivityLog.deleteMany({ project: { $in: createdProjectIds } }),
         Notification.deleteMany({ project: { $in: createdProjectIds } }),
+        Invitation.deleteMany({ project: { $in: createdProjectIds } }),
         DocumentItem.deleteMany({ project: { $in: createdProjectIds } }),
         Goal.deleteMany({ project: { $in: createdProjectIds } }),
         Project.deleteMany({ _id: { $in: createdProjectIds } }),

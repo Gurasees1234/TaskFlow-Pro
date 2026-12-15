@@ -34,15 +34,7 @@ export const InvitePage = () => {
       await refreshWorkspaceMeta(data.projectId);
       navigate(`/projects/${data.projectId}/dashboard`, { replace: true });
     } catch (err) {
-      if (err.code === 'EMAIL_NOT_VERIFIED') {
-        const params = new URLSearchParams({
-          email: user?.email || invitation?.email || '',
-          returnTo: `/invite/${token}`,
-        });
-        navigate(`/verify-email/pending?${params.toString()}`, { replace: true });
-      } else {
-        setError(err.message);
-      }
+      setError(err.message);
     } finally {
       setAccepting(false);
     }

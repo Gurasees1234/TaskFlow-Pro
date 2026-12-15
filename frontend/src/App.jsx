@@ -22,8 +22,6 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { InvitePage } from './pages/InvitePage';
-import { VerifyEmailPage } from './pages/VerifyEmailPage';
-import { VerificationPendingPage } from './pages/VerificationPendingPage';
 
 export default function App() {
   return (
@@ -35,9 +33,6 @@ export default function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/invite/:token" element={<InvitePage />} />
-              <Route path="/verify-email" element={<VerifyEmailPage />} />
-              <Route path="/verify-email/pending" element={<VerificationPendingPage />} />
-              <Route path="/verification-pending" element={<VerificationPendingPage />} />
 
               <Route
                 element={
