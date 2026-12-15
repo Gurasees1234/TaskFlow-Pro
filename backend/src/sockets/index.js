@@ -9,7 +9,13 @@ import { registerIo } from '../utils/socketBus.js';
 export const initializeSockets = (httpServer) => {
   const io = new Server(httpServer, {
     cors: {
-      origin: env.clientUrl,
+      origin(origin, callback) {
+        if (!origin || env.clientOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error(`CORS origin is not allowed: ${origin}`));
+      },
       methods: ['GET', 'POST'],
       credentials: true,
     },

@@ -78,6 +78,34 @@ cd frontend
 cp .env.example .env
 ```
 
+### Production Deployment Variables
+
+Configure the following values in **Vercel**:
+
+```bash
+VITE_API_BASE_URL=https://your-render-service.onrender.com/api
+VITE_SOCKET_URL=https://your-render-service.onrender.com
+```
+
+Configure the following values in **Render**:
+
+```bash
+NODE_ENV=production
+CLIENT_URL=https://your-vercel-app.vercel.app
+CORS_ORIGINS=https://your-vercel-app.vercel.app
+APP_BASE_URL=https://your-vercel-app.vercel.app
+MONGO_URI=your-mongodb-atlas-uri
+JWT_SECRET=your-long-random-secret
+JWT_EXPIRES_IN=7d
+GMAIL_USER=your-google-account@gmail.com
+GMAIL_APP_PASSWORD=your-google-app-password
+```
+
+`VITE_API_BASE_URL` must point to the Render `/api` route. Do not set it to only the
+Vercel frontend origin. `APP_BASE_URL` must be the Vercel frontend origin because it is
+used in verification and project-invitation email links. Redeploy both services after
+changing environment variables.
+
 ### 2. Install Dependencies
 
 ```bash

@@ -5,8 +5,14 @@ export const PROJECT_STORAGE_KEY = 'taskflow-pro-project-id';
 export const WORKSPACE_STORAGE_KEY = 'taskflow-pro-workspace-id';
 export const RECENT_PROJECTS_KEY = 'taskflow-pro-recent-projects';
 
-const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() || '/api';
 const baseURL = configuredBaseUrl.replace(/\/+$/, '');
+
+if (import.meta.env.PROD && !import.meta.env.VITE_API_BASE_URL) {
+  console.error(
+    'VITE_API_BASE_URL is not configured. Set it to the deployed backend URL ending in /api.'
+  );
+}
 
 export const apiClient = axios.create({
   baseURL,

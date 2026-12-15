@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: taskflow-pro-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CLIENT_URL
+        value: https://taskflow-pro-nine-lac.vercel.app
+      - key: CORS_ORIGINS
+        value: https://taskflow-pro-nine-lac.vercel.app
+      - key: APP_BASE_URL
+        value: https://taskflow-pro-nine-lac.vercel.app
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
