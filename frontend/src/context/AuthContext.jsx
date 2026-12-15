@@ -61,8 +61,9 @@ export const AuthProvider = ({ children }) => {
   }, [applySession]);
 
   const register = useCallback(async (payload) => {
+    clearSession();
     return authService.register(payload);
-  }, []);
+  }, [clearSession]);
 
   const verifyEmail = useCallback(async (payload) => {
     const res = await authService.verifyEmail(payload);

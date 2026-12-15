@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -11,7 +11,6 @@ import styles from './AuthPages.module.css';
 
 export const RegisterPage = () => {
   const { register } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
 
   const [name, setName] = useState('');
@@ -39,21 +38,19 @@ export const RegisterPage = () => {
 
     setSubmitting(true);
     try {
+      const normalizedEmail = email.trim().toLowerCase();
       await register({
         name: name.trim(),
-        email: email.trim(),
+        email: normalizedEmail,
         title: title.trim() || undefined,
         password,
         returnTo: location.state?.from?.pathname,
       });
-      const params = new URLSearchParams({ email: email.trim().toLowerCase() });
+      const params = new URLSearchParams({ email: normalizedEmail });
       if (location.state?.from?.pathname) {
         params.set('returnTo', location.state.from.pathname);
       }
-      navigate(`/verify-email/pending?${params.toString()}`, {
-        replace: true,
-        state: { email: email.trim().toLowerCase() },
-      });
+      window.location.replace(`/verify-email/pending?${params.toString()}`);
     } catch (err) {
       setError(err.message || 'Registration failed');
     } finally {
